@@ -1,4 +1,4 @@
-"""Minimal fetch-only provider contract for the ETF close pilot."""
+"""Fetch-only request contract; legacy ETF callers retain their original API."""
 from __future__ import annotations
 
 import time
@@ -21,14 +21,29 @@ class DataRequest:
     unit: str
     calendar: str
     as_of: str
+    market: str | None = None
+
+    @property
+    def dataset_id(self) -> str:
+        return self.dataset_type
 
     def __post_init__(self):
         parts = self.instrument_id.split(":")
-        if len(parts) != 3 or parts[0] != "ETF" or parts[1] not in {"SH", "SZ"} or not parts[2].isdigit():
-            raise ValueError("ETF instrument must include market")
-        if (self.dataset_type, self.adjustment, self.return_type, self.currency, self.unit) != (
-                "etf_daily_close", "none", "price", "CNY", "CNY_PER_SHARE"):
-            raise ValueError("unsupported ETF price basis")
+        if not all((self.instrument_id, self.dataset_type, self.adjustment, self.return_type,
+                    self.currency, self.unit, self.calendar)):
+            raise ValueError("request fields must be explicit")
+        if self.dataset_type == "etf_daily_close":
+            if len(parts) != 3 or parts[0] != "ETF" or parts[1] not in {"SH", "SZ"} or not parts[2].isdigit():
+                raise ValueError("ETF instrument must include market")
+            if (self.adjustment, self.return_type, self.currency, self.unit) != (
+                    "none", "price", "CNY", "CNY_PER_SHARE"):
+                raise ValueError("unsupported ETF price basis")
+            if self.market is not None and self.market != parts[1]:
+                raise ValueError("market mismatch")
+            if self.calendar != parts[1]:
+                raise ValueError("market calendar mismatch")
+        elif not self.market:
+            raise ValueError("non-ETF requests require explicit market")
         if len(self.start_date) != 8 or len(self.end_date) != 8 or self.start_date > self.end_date:
             raise ValueError("invalid date range")
         try:
@@ -39,8 +54,6 @@ class DataRequest:
                 raise ValueError("as_of timezone required")
         except ValueError as error:
             raise ValueError("invalid request date") from error
-        if self.calendar != parts[1]:
-            raise ValueError("market calendar mismatch")
 
 
 class DataProvider(Protocol):
