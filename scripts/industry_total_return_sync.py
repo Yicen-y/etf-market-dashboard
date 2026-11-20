@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -46,11 +47,31 @@ CREATE TABLE IF NOT EXISTS industry_total_return_prices (
 );
 CREATE INDEX IF NOT EXISTS ix_industry_total_return_prices_date
  ON industry_total_return_prices(trade_date);
+CREATE TABLE IF NOT EXISTS industry_total_return_attempts (
+ attempt_id TEXT PRIMARY KEY, index_code TEXT NOT NULL, request_start TEXT NOT NULL,
+ request_end TEXT NOT NULL, state TEXT NOT NULL, reason_code TEXT,
+ started_at TEXT NOT NULL, completed_at TEXT NOT NULL,
+ provider_id TEXT NOT NULL, upstream_id TEXT NOT NULL, provider_symbol TEXT NOT NULL,
+ return_type TEXT NOT NULL, parser_version TEXT NOT NULL,
+ raw_sha256 TEXT, raw_payload BLOB, row_count INTEGER NOT NULL,
+ records_added INTEGER NOT NULL, records_revised INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_industry_attempts_code_time
+ ON industry_total_return_attempts(index_code,completed_at);
+CREATE TABLE IF NOT EXISTS industry_total_return_revisions (
+ revision_id INTEGER PRIMARY KEY AUTOINCREMENT, index_code TEXT NOT NULL,
+ trade_date TEXT NOT NULL, old_value REAL NOT NULL, new_value REAL NOT NULL,
+ old_batch_id TEXT NOT NULL, new_batch_id TEXT NOT NULL, detected_at TEXT NOT NULL,
+ UNIQUE(index_code,trade_date,new_batch_id)
+);
 """
 
 
 def validate(result, code: str, calendar: set[str], start: str, end: str) -> list[tuple[str, float]]:
-    if result.provider != "CSI official HTTP" or not result.raw_bytes or not result.raw_sha256:
+    if (result.provider != "CSI official HTTP" or result.upstream != "CSI"
+        or result.status != "success" or not result.raw_bytes or not result.raw_sha256
+        or not str(result.source_url or "").startswith("https://www.csindex.com.cn/")
+        or hashlib.sha256(result.raw_bytes).hexdigest() != result.raw_sha256):
         raise ValueError(f"{code}: official raw response missing")
     if not result.rows:
         raise ValueError(f"{code}: no observations")
@@ -94,6 +115,38 @@ def _existing_prices(database: Path) -> dict[str, dict[str, float]]:
         return prices
 
 
+def _failure_reason(error: Exception) -> tuple[str, str]:
+    if isinstance(error, TimeoutError):
+        return "FAILED", "UPSTREAM_TIMEOUT"
+    if isinstance(error, (ConnectionError, OSError)):
+        return "FAILED", "SOURCE_UNAVAILABLE"
+    if isinstance(error, sqlite3.Error):
+        return "FAILED", "DATABASE_ERROR"
+    detail = str(error).lower()
+    if "total-return" in detail:
+        return "PENDING_VERIFICATION", "RETURN_TYPE_UNCONFIRMED"
+    if "identity" in detail:
+        return "PENDING_VERIFICATION", "IDENTITY_MISMATCH"
+    if "raw response" in detail:
+        return "PENDING_VERIFICATION", "SOURCE_EVIDENCE_INCOMPLETE"
+    if "trading" in detail or "duplicate" in detail:
+        return "PENDING_VERIFICATION", "CALENDAR_CONFLICT"
+    return "PENDING_VERIFICATION", "VALIDATION_FAILED"
+
+
+def _attempt(db: sqlite3.Connection, code: str, request_start: str, end: str, state: str,
+             reason_code: str | None, started_at: str, result, count: int,
+             added: int, revised: int) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    raw = getattr(result, "raw_bytes", None)
+    raw = raw if isinstance(raw, bytes) else None
+    db.execute("""INSERT INTO industry_total_return_attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (uuid.uuid4().hex, code, request_start, end, state, reason_code,
+                started_at, now, "official_industry_http", getattr(result, "upstream", "CSI"),
+                f"{code}.CSI", "total_return", "industry-sync-v1",
+                hashlib.sha256(raw).hexdigest() if raw else None, raw, count, added, revised))
+
+
 def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
          overlap_days: int = 7, full: bool = False,
          fetcher=_fetch, calendar_fetcher=fetch_exchange_trading_dates, dry_run=False) -> list[dict]:
@@ -111,43 +164,91 @@ def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
     calendar = set(calendar_fetcher(min(windows.values()), end))
     if not calendar:
         raise ValueError("exchange trading calendar is unavailable")
-    fetched = []
     summary = []
+    if not dry_run:
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(database) as db:
+            db.executescript(SCHEMA)
     for code, name, category in INDICES:
         request_start = windows[code]
-        result = fetcher(code, request_start, end)
-        rows = validate(result, code, calendar, request_start, end)
-        previous = existing.get(code, {})
-        added = sum(day not in previous for day, _ in rows)
-        revised = sum(day in previous and previous[day] != value for day, value in rows)
-        fetched.append((code, name, category, result, rows, request_start))
-        summary.append({"code": code, "name": name, "count": len(rows),
-                        "requestStart": request_start, "first": rows[0][0],
-                        "last": rows[-1][0], "added": added, "revised": revised,
-                        "rawSha256": result.raw_sha256})
-    if dry_run:
-        return summary
-    now = datetime.now(timezone.utc).isoformat()
-    database.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(database) as db:
-        db.execute("PRAGMA foreign_keys=ON")
-        db.executescript(SCHEMA)
-        with db:
-            for code, name, category, result, rows, request_start in fetched:
-                batch_id = uuid.uuid4().hex
-                db.execute("""INSERT INTO industry_total_return_indices VALUES(?,?,?,?,?,?,?)
-                    ON CONFLICT(index_code) DO UPDATE SET name=excluded.name,
-                    rotation_category=excluded.rotation_category,provider_symbol=excluded.provider_symbol,
-                    return_type=excluded.return_type,source_url=excluded.source_url,updated_at=excluded.updated_at""",
-                    (code, name, category, f"{code}.CSI", "total_return", result.source_url, now))
-                db.execute("INSERT INTO industry_total_return_batches VALUES(?,?,?,?,?,?,?,?,?)",
-                    (batch_id, code, request_start, end, len(rows), result.raw_sha256,
-                     result.raw_bytes, result.fetched_at, result.source_url))
-                db.executemany("""INSERT INTO industry_total_return_prices VALUES(?,?,?,?,?,?)
-                    ON CONFLICT(index_code,trade_date) DO UPDATE SET close_value=excluded.close_value,
-                    source=excluded.source,batch_id=excluded.batch_id,updated_at=excluded.updated_at
-                    WHERE industry_total_return_prices.close_value<>excluded.close_value""",
-                    [(day, code, value, "CSI official HTTP", batch_id, now) for day, value in rows])
+        started_at = datetime.now(timezone.utc).isoformat()
+        result = None
+        try:
+            result = fetcher(code, request_start, end)
+            latest = max(existing.get(code, {}), default=None)
+            if not result.rows and latest and not any(latest < day <= end for day in calendar):
+                if (result.provider != "CSI official HTTP" or result.upstream != "CSI"
+                    or result.status != "success" or not str(result.source_url or "").startswith(
+                        "https://www.csindex.com.cn/")):
+                    raise ValueError(f"{code}: official raw response missing")
+                rows = []
+            else:
+                rows = validate(result, code, calendar, request_start, end)
+            if rows and max(day for day, _ in rows) < max(day for day in calendar if day <= end):
+                raise ValueError(f"{code}: missing trading days at the requested tail")
+            previous = existing.get(code, {})
+            added = sum(day not in previous for day, _ in rows)
+            revised = sum(day in previous and previous[day] != value for day, value in rows)
+            state = "SUCCESS" if added or revised else "NO_NEW_DATA"
+            if not rows:
+                if not dry_run:
+                    with sqlite3.connect(database) as db:
+                        _attempt(db, code, request_start, end, state, None, started_at,
+                                 result, 0, 0, 0)
+                summary.append({"code": code, "name": name, "state": state, "count": 0,
+                                "requestStart": request_start, "first": None, "last": latest,
+                                "added": 0, "revised": 0, "rawSha256": result.raw_sha256})
+                continue
+            if not dry_run:
+                now = datetime.now(timezone.utc).isoformat()
+                digest = hashlib.sha256(result.raw_bytes).hexdigest() if result.raw_bytes else None
+                batch_id = hashlib.sha256(f"{code}:{request_start}:{end}:{digest}".encode()).hexdigest()
+                with sqlite3.connect(database) as db:
+                    db.execute("PRAGMA foreign_keys=ON")
+                    with db:
+                        db.execute("""INSERT INTO industry_total_return_indices VALUES(?,?,?,?,?,?,?)
+                            ON CONFLICT(index_code) DO UPDATE SET name=excluded.name,
+                            rotation_category=excluded.rotation_category,provider_symbol=excluded.provider_symbol,
+                            return_type=excluded.return_type,source_url=excluded.source_url,updated_at=excluded.updated_at""",
+                            (code, name, category, f"{code}.CSI", "total_return", result.source_url, now))
+                        db.execute("INSERT OR IGNORE INTO industry_total_return_batches VALUES(?,?,?,?,?,?,?,?,?)",
+                            (batch_id, code, request_start, end, len(rows), digest,
+                             result.raw_bytes, result.fetched_at, result.source_url))
+                        for day, value in rows:
+                            old = db.execute("""SELECT close_value,batch_id FROM industry_total_return_prices
+                                WHERE index_code=? AND trade_date=?""", (code, day)).fetchone()
+                            if old and old[0] != value:
+                                db.execute("""INSERT OR IGNORE INTO industry_total_return_revisions
+                                    (index_code,trade_date,old_value,new_value,old_batch_id,new_batch_id,detected_at)
+                                    VALUES(?,?,?,?,?,?,?)""",
+                                    (code, day, old[0], value, old[1], batch_id, now))
+                        db.executemany("""INSERT INTO industry_total_return_prices VALUES(?,?,?,?,?,?)
+                            ON CONFLICT(index_code,trade_date) DO UPDATE SET close_value=excluded.close_value,
+                            source=excluded.source,batch_id=excluded.batch_id,updated_at=excluded.updated_at
+                            WHERE industry_total_return_prices.close_value<>excluded.close_value""",
+                            [(day, code, value, "CSI official HTTP", batch_id, now) for day, value in rows])
+                        _attempt(db, code, request_start, end, state, None, started_at,
+                                 result, len(rows), added, revised)
+            summary.append({"code": code, "name": name, "state": state,
+                            "count": len(rows), "requestStart": request_start,
+                            "first": rows[0][0] if rows else None,
+                            "last": rows[-1][0] if rows else latest,
+                            "added": added, "revised": revised,
+                            "rawSha256": result.raw_sha256})
+        except Exception as error:
+            state, reason = _failure_reason(error)
+            if not dry_run:
+                with sqlite3.connect(database) as db:
+                        _attempt(db, code, request_start, end, state, reason, started_at,
+                                 result, len(getattr(result, "rows", []) or []), 0, 0)
+            summary.append({"code": code, "name": name, "state": state,
+                            "reasonCode": reason, "count": 0,
+                            "requestStart": request_start, "first": None,
+                            "last": max(existing.get(code, {}), default=None),
+                            "added": 0, "revised": 0,
+                            "rawSha256": (hashlib.sha256(result.raw_bytes).hexdigest()
+                                          if isinstance(getattr(result, "raw_bytes", None), bytes)
+                                          and result.raw_bytes else None)})
     return summary
 
 

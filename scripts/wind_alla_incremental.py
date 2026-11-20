@@ -18,6 +18,63 @@ from .import_wind_alla import CODE
 
 SOURCE = "AkShare tool_trade_date_hist_sina (Sina trading calendar)"
 
+AUDIT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS wind_index_update_attempts (
+ attempt_id TEXT PRIMARY KEY, wind_code TEXT NOT NULL, request_start TEXT,
+ request_end TEXT NOT NULL, state TEXT NOT NULL, reason_code TEXT,
+ started_at TEXT NOT NULL, completed_at TEXT NOT NULL,
+ provider_id TEXT NOT NULL, upstream_id TEXT NOT NULL, provider_symbol TEXT NOT NULL,
+ return_type TEXT NOT NULL, parser_version TEXT NOT NULL,
+ raw_sha256 TEXT, raw_response BLOB, record_count INTEGER NOT NULL,
+ inserted_rows INTEGER NOT NULL, latest_date TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_wind_attempts_date ON wind_index_update_attempts(wind_code,completed_at);
+CREATE TABLE IF NOT EXISTS wind_index_revisions (
+ revision_id INTEGER PRIMARY KEY AUTOINCREMENT, wind_code TEXT NOT NULL,
+ trade_date TEXT NOT NULL, old_close TEXT NOT NULL, new_close TEXT NOT NULL,
+ old_batch_id TEXT, raw_sha256 TEXT NOT NULL, detected_at TEXT NOT NULL,
+ UNIQUE(wind_code,trade_date,raw_sha256)
+);
+"""
+
+
+class WindHistoricalRevision(ValueError):
+    def __init__(self, day: str, old_close: str, new_close: str, old_batch_id: str | None):
+        super().__init__(f"Wind historical revision requires review: {day}")
+        self.day, self.old_close, self.new_close = day, old_close, new_close
+        self.old_batch_id = old_batch_id
+
+
+def _write_attempt(db: sqlite3.Connection, *, state: str, reason: str | None,
+                   started_at: str, through: str, evidence: dict, latest: str | None,
+                   inserted: int = 0) -> None:
+    raw = evidence.get("raw")
+    db.execute("""INSERT INTO wind_index_update_attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (uuid.uuid4().hex, CODE, evidence.get("begin"), through, state, reason,
+                started_at, datetime.now(timezone.utc).isoformat(), "wind_mcp_index_kline", "Wind", CODE,
+                "unverified", "wind-kline-v1",
+                hashlib.sha256(raw).hexdigest() if raw else None,
+                raw if state not in {"SUCCESS", "NO_NEW_DATA"} else None,
+                evidence.get("count", 0), inserted, latest))
+
+
+def _failure_state(error: Exception) -> tuple[str, str]:
+    if isinstance(error, WindHistoricalRevision):
+        return "PENDING_VERIFICATION", "HISTORICAL_REVISION"
+    if isinstance(error, TimeoutError):
+        return "FAILED", "UPSTREAM_TIMEOUT"
+    if isinstance(error, (ConnectionError, OSError)) or "Wind MCP unavailable" in str(error):
+        return "FAILED", "SOURCE_UNAVAILABLE"
+    if isinstance(error, sqlite3.Error):
+        return "FAILED", "DATABASE_ERROR"
+    if "Unexpected Wind MCP response tool" in str(error):
+        return "PENDING_VERIFICATION", "IDENTITY_MISMATCH"
+    if "Missing Wind trading dates" in str(error):
+        return "PENDING_VERIFICATION", "TRADING_DATE_MISSING"
+    if "trading date" in str(error):
+        return "PENDING_VERIFICATION", "CALENDAR_CONFLICT"
+    return "PENDING_VERIFICATION", "SCHEMA_OR_VALUE_CONFLICT"
+
 
 def verify_calendar(db: sqlite3.Connection, calendar_dates: set[str], through: str) -> dict:
     """Mark dates verified only after exact equality with the independent calendar."""
@@ -83,21 +140,54 @@ def _fetch_wind(begin: str, end: str, skill_dir: Path) -> bytes:
 
 def incremental_update(db_path: Path, calendar_dates: set[str], through: str,
                        raw_response: bytes | None = None, skill_dir: Path | None = None) -> dict:
+    """Run the existing guarded update, then preserve failures outside its rollback."""
+    started_at = datetime.now(timezone.utc).isoformat()
+    evidence = {"raw": raw_response}
+    with sqlite3.connect(db_path) as db:
+        db.executescript(AUDIT_SCHEMA)
+    try:
+        return _incremental_update(db_path, calendar_dates, through, raw_response, skill_dir,
+                                   started_at, evidence)
+    except Exception as error:
+        state, reason = _failure_state(error)
+        with sqlite3.connect(db_path) as db:
+            _write_attempt(db, state=state, reason=reason, started_at=started_at,
+                           through=through, evidence=evidence, latest=evidence.get("latest"))
+            if isinstance(error, WindHistoricalRevision) and evidence.get("raw"):
+                db.execute("""INSERT OR IGNORE INTO wind_index_revisions
+                    (wind_code,trade_date,old_close,new_close,old_batch_id,raw_sha256,detected_at)
+                    VALUES (?,?,?,?,?,?,?)""",
+                    (CODE, error.day, error.old_close, error.new_close, error.old_batch_id,
+                     hashlib.sha256(evidence["raw"]).hexdigest(),
+                     datetime.now(timezone.utc).isoformat()))
+        raise
+
+
+def _incremental_update(db_path: Path, calendar_dates: set[str], through: str,
+                        raw_response: bytes | None, skill_dir: Path | None,
+                        started_at: str, evidence: dict) -> dict:
     with sqlite3.connect(db_path) as db:
         row = db.execute("SELECT MAX(trade_date) FROM wind_index_daily_prices WHERE wind_code=?", (CODE,)).fetchone()
         if not row or not row[0]:
             raise ValueError("Initial Wind All A history must be imported first")
         latest = row[0]
+        evidence["latest"] = latest
         if through <= latest:
+            _write_attempt(db, state="NO_NEW_DATA", reason=None, started_at=started_at,
+                           through=through, evidence=evidence, latest=latest)
             return {"status": "UNCHANGED", "latest_date": latest, "inserted_rows": 0}
         needed = sorted(day for day in calendar_dates if latest < day <= through)
         if not needed:
+            _write_attempt(db, state="NO_NEW_DATA", reason=None, started_at=started_at,
+                           through=through, evidence=evidence, latest=latest)
             return {"status": "UNCHANGED", "latest_date": latest, "inserted_rows": 0}
         begin = (date.fromisoformat(latest) - timedelta(days=14)).isoformat()
+        evidence["begin"] = begin
         if raw_response is None:
             if skill_dir is None:
                 raise ValueError("Wind CLI skill directory required for live update")
             raw_response = _fetch_wind(begin, through, skill_dir)
+        evidence["raw"] = raw_response
         envelope = json.loads(raw_response.decode("utf-8-sig"))
         if envelope.get("isError") or envelope.get("ok") is False:
             raise ValueError(f"Wind MCP unavailable: {envelope.get('code', 'unknown')}")
@@ -108,6 +198,7 @@ def incremental_update(db_path: Path, calendar_dates: set[str], through: str,
         if payload.get("error"):
             raise ValueError(f"Wind MCP error: {payload['error']}")
         table = payload["data"]
+        evidence["count"] = len(table.get("rows", []))
         names = [column["name"] for column in table["columns"]]
         fields = ("TIME", "OPEN", "MATCH", "HIGH", "LOW", "TURNOVER", "VOLUME")
         if any(name not in names for name in fields):
@@ -126,12 +217,12 @@ def incremental_update(db_path: Path, calendar_dates: set[str], through: str,
             raise ValueError(f"Missing Wind trading dates: {sorted(missing)}")
         for day, item in observations.items():
             existing = db.execute(
-                "SELECT open_value,close_value,high_value,low_value,turnover,volume FROM wind_index_daily_prices "
+                "SELECT open_value,close_value,high_value,low_value,turnover,volume,batch_id FROM wind_index_daily_prices "
                 "WHERE wind_code=? AND trade_date=?", (CODE, day),
             ).fetchone()
             values = tuple(item[field] for field in fields[1:])
-            if existing is not None and existing != values:
-                raise ValueError(f"Wind historical revision requires review: {day}")
+            if existing is not None and existing[:6] != values:
+                raise WindHistoricalRevision(day, existing[1], item["MATCH"], existing[6])
         sha = hashlib.sha256(raw_response).hexdigest()
         request = json.dumps({"windcode": CODE, "begin_date": begin, "end_date": through, "period": "1d"}, sort_keys=True)
         now = datetime.now(timezone.utc).isoformat()
@@ -151,6 +242,8 @@ def incremental_update(db_path: Path, calendar_dates: set[str], through: str,
         result = verify_calendar(db, calendar_dates, through)
         if result["status"] != "PASS":
             raise ValueError(f"Calendar verification failed: {result}")
+        _write_attempt(db, state="SUCCESS", reason=None, started_at=started_at,
+                       through=through, evidence=evidence, latest=through, inserted=len(needed))
         return {"status": "PASS", "inserted_rows": len(needed), "latest_date": through,
                 "calendar_sha256": result["calendar_sha256"]}
 

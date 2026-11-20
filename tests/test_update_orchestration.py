@@ -246,6 +246,21 @@ def test_repeated_same_day_supplemental_run_reports_no_new_rows(tmp_path):
     assert first[0]['version'] == second[0]['version'] == '20261118'
 
 
+def test_industry_partial_success_preserves_series_outcomes(tmp_path):
+    rows = _subject().run_supplemental(tmp_path / 'market.db', '20261118',
+        industry_sync=lambda **_k: [
+            {'code': 'H20596', 'state': 'SUCCESS', 'added': 1, 'revised': 0, 'last': '20261118'},
+            {'code': 'H00819', 'state': 'FAILED', 'reasonCode': 'UPSTREAM_TIMEOUT',
+             'added': 0, 'revised': 0, 'last': '20261117'}],
+        credential_check=lambda: None)
+    industry = rows[0]
+    assert industry['state'] == 'PARTIAL'
+    assert industry['publication_status'] == 'PARTIAL'
+    assert industry['verification_status'] == 'PARTIAL'
+    assert industry['reason_code'] == 'UPSTREAM_TIMEOUT'
+    assert [row['state'] for row in industry['series']] == ['SUCCESS', 'FAILED']
+
+
 def test_legacy_manual_update_keeps_response_and_exposes_four_dataset_results(tmp_path, monkeypatch):
     monkeypatch.setattr(server, 'DATABASE_PATH', tmp_path / 'market.db')
     monkeypatch.setattr(server, 'update_dataset', lambda **_k: {

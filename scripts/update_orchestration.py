@@ -51,7 +51,7 @@ def _result(dataset_id: str, state: str, provider: str, latest: str | None,
     return {'dataset_id': dataset_id, 'label': dict(DATASETS)[dataset_id], 'state': state,
             'fetch_status': 'SUCCESS' if success else 'PARTIAL' if state == 'PARTIAL'
                             else 'SKIPPED' if state == 'SKIPPED' else 'FAILED',
-            'verification_status': 'PASS' if success or state == 'PARTIAL'
+            'verification_status': 'PASS' if success else 'PARTIAL' if state == 'PARTIAL'
                                    else 'NOT_RUN' if state == 'SKIPPED' else 'FAILED',
             'publication_status': 'PUBLISHED' if state == 'PUBLISHED' else 'UNCHANGED' if state == 'NO_NEW_ROWS'
                                   else 'PARTIAL' if state == 'PARTIAL' else 'SKIPPED' if state == 'SKIPPED'
@@ -110,11 +110,18 @@ def run_supplemental(database: Path, through: str, *, overlap_days: int = 7,
     started = monotonic()
     try:
         rows = industry_sync(database=database, end=through, overlap_days=overlap_days)
-        added = sum(row['added'] for row in rows)
-        revised = sum(row['revised'] for row in rows)
-        latest = max((row['last'] for row in rows), default=None) or _latest(database, 'industry_total_return_prices')
-        results.append(_result('industry_total_return', 'PUBLISHED' if added or revised else 'NO_NEW_ROWS',
-                               'CSI official HTTP', latest, started, added=added, revised=revised))
+        successful = [row for row in rows if row.get('state', 'SUCCESS') in {'SUCCESS', 'NO_NEW_DATA'}]
+        failed = [row for row in rows if row.get('state') in {'FAILED', 'PENDING_VERIFICATION', 'STALE'}]
+        added = sum(row['added'] for row in successful)
+        revised = sum(row['revised'] for row in successful)
+        latest = max((row.get('last') for row in successful if row.get('last')), default=None) or _latest(database, 'industry_total_return_prices')
+        state = ('PARTIAL' if failed and successful else 'FAILED' if failed else
+                 'PUBLISHED' if added or revised else 'NO_NEW_ROWS')
+        item = _result('industry_total_return', state, 'CSI official HTTP', latest, started,
+                       added=added, revised=revised,
+                       reason=failed[0].get('reasonCode', 'PENDING_VERIFICATION') if failed else None)
+        item['series'] = rows
+        results.append(item)
     except Exception as error:
         results.append(_result('industry_total_return', 'FAILED', 'CSI official HTTP',
                                _latest(database, 'industry_total_return_prices'), started,

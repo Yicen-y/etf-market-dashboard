@@ -57,9 +57,10 @@ def test_one_industry_fetch_failure_keeps_the_previous_industry_batch(tmp_path, 
         if code == "H00819":
             raise TimeoutError("one CSI industry endpoint timed out")
         return result(code)
-    with pytest.raises(TimeoutError):
-        sync(database, start="20190101", end="20190103", fetcher=one_fails,
-             calendar_fetcher=calendar)
+    report = sync(database, start="20190101", end="20190103", fetcher=one_fails,
+                  calendar_fetcher=calendar)
+    assert {row["code"]: row["state"] for row in report} == {
+        "H20596": "NO_NEW_DATA", "H00819": "FAILED"}
     with sqlite3.connect(database) as db:
         after = db.execute("SELECT index_code,trade_date,close_value,batch_id "
                            "FROM industry_total_return_prices ORDER BY index_code,trade_date").fetchall()
