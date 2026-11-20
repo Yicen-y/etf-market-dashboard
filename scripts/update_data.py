@@ -328,12 +328,31 @@ def _exclusive_update(data_root: Path):
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = False) -> dict:
+def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True) -> dict:
+    if not require_reference_verification:
+        raise ValueError("reference verification is required for formal market releases")
     with _exclusive_update(DATA_PATH.parent):
         recovery = recover_prepared_release(DATA_PATH.parent, DATABASE_PATH)
         if recovery["state"] == "BLOCKED":
             raise RuntimeError(f"pending release requires review: {recovery['reason']}")
         return _update_dataset(path, api_key, end_date, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification)
+
+
+def reported_source_issues(issues: list[dict]) -> list[dict]:
+    """Expose only current blocked candidates and trailing-source failures."""
+    return [{key: issue[key] for key in ("symbol", "kind", "trade_date", "issue_code")}
+            for issue in issues if issue["issue_code"] == "SOURCE_TRAILING_UNAVAILABLE"
+            or issue["issue_code"].startswith("REFERENCE_GATE_")]
+
+
+def record_unpublished_evidence(database: Path, raw_rows: list[dict], issues: list[dict]) -> None:
+    """Keep blocked candidate evidence without touching canonical prices or Manifest."""
+    if not raw_rows and not issues:
+        return
+    init_reliability_schema(database)
+    with sqlite3.connect(database) as connection:
+        record_observations(database, raw_rows, connection)
+        record_quality_issues(database, issues, connection)
 
 
 def retain_unadjudicated_history(existing_indexes: list[dict], selected_indexes: list[dict]) -> list[dict]:
@@ -400,7 +419,9 @@ def legacy_h00922_recheck_dates(database: Path) -> list[str]:
     return [day for day, _price, source in prices if source != "CSI official HTTP" or day not in certified]
 
 
-def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = False) -> dict:
+def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True) -> dict:
+    if not require_reference_verification:
+        raise ValueError("reference verification is required for formal market releases")
     emit = progress or (lambda _stage: None)
     emit("FETCHING")
     batch_id = uuid.uuid4().hex
@@ -782,6 +803,12 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
         # The successful re-fetch is still archived under raw/market. Do not
         # rewrite prices, canonical links, or the release pointer for the same
         # published facts. Source outages remain visible in the job result.
+        current_issues = reported_source_issues(legacy_issues)
+        if current_issues:
+            record_unpublished_evidence(DATABASE_PATH, raw_rows + index_raw_rows,
+                                        [issue for issue in legacy_issues
+                                         if issue["issue_code"] == "SOURCE_TRAILING_UNAVAILABLE"
+                                         or issue["issue_code"].startswith("REFERENCE_GATE_")])
         try:
             nikkei_sync = sync_nikkei_anchor()
         except Exception as exc:
@@ -794,9 +821,7 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
                 "nikkeiAnchor": nikkei_sync, "updatedAt": updated_at,
                 "snapshot_id": current_snapshot, "providerSummary": provider_summary,
                 "publicationStatus": "UNCHANGED",
-                "sourceIssues": [{"symbol": issue["symbol"], "kind": issue["kind"],
-                                  "trade_date": issue["trade_date"], "issue_code": issue["issue_code"]}
-                                 for issue in legacy_issues if issue["issue_code"] == "SOURCE_TRAILING_UNAVAILABLE"]}
+                "sourceIssues": current_issues}
     emit("STAGING")
     manifest = publish_snapshot(DATA_PATH.parent, snapshot_id, output, index_output, activate=False,
                                 fetch_batch_id=batch_id, prepublish_fingerprint=fingerprint,
@@ -837,20 +862,23 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
             "requestedEndDate": requested_end, "effectiveEndDate": effective_end,
             "nikkeiAnchor": nikkei_sync,
             "updatedAt": updated_at, "snapshot_id": manifest["snapshot_id"], "providerSummary": provider_summary,
-            "publicationStatus": "PUBLISHED", "qualityIssueResolution": issue_resolution}
+            "publicationStatus": "PUBLISHED", "qualityIssueResolution": issue_resolution,
+            "sourceIssues": reported_source_issues(legacy_issues)}
 
 
-if __name__ == "__main__":
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--h00922-only", action="store_true", help="Backfill H00922 from AkShare without refreshing other series")
     parser.add_argument("--index-only", action="store_true", help="Refresh verified index component while ETF feed lags")
     parser.add_argument("--end-date", help="Requested last date, YYYYMMDD")
-    parser.add_argument("--require-reference-verification", action="store_true", help="Block new or changed index points without matching reference evidence")
-    args = parser.parse_args()
-    if args.index_only and not args.require_reference_verification:
-        parser.error("--index-only requires --require-reference-verification")
+    parser.add_argument("--require-reference-verification", action="store_true", help="Compatibility flag; formal releases always require reference verification")
+    args = parser.parse_args(argv)
     print(update_dataset(api_key=args.api_key, end_date=args.end_date, h00922_only=args.h00922_only,
                          index_only=args.index_only,
-                         require_reference_verification=args.require_reference_verification))
+                         require_reference_verification=True))
+
+
+if __name__ == "__main__":
+    main()
 

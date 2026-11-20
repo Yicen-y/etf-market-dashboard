@@ -32,6 +32,10 @@ def _connect(data_root: Path) -> sqlite3.Connection:
         job_id TEXT NOT NULL, dataset_id TEXT NOT NULL, label TEXT NOT NULL,
         state TEXT NOT NULL, provider TEXT, reason_code TEXT, error_type TEXT,
         records_added INTEGER, records_revised INTEGER, latest_date TEXT,
+        fetch_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+        verification_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+        publication_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+        duration_ms INTEGER, version TEXT,
         recorded_at TEXT NOT NULL,
         PRIMARY KEY (job_id,dataset_id),
         FOREIGN KEY (job_id) REFERENCES update_jobs(job_id))""")
@@ -40,6 +44,13 @@ def _connect(data_root: Path) -> sqlite3.Connection:
         if column not in columns:
             default = "" if column == "heartbeat_at" else "UNKNOWN"
             connection.execute(f"ALTER TABLE update_jobs ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
+    result_columns = {row[1] for row in connection.execute("PRAGMA table_info(job_dataset_results)")}
+    for column in ('fetch_status', 'verification_status', 'publication_status'):
+        if column not in result_columns:
+            connection.execute(f"ALTER TABLE job_dataset_results ADD COLUMN {column} TEXT NOT NULL DEFAULT 'UNKNOWN'")
+    for column, kind in (('duration_ms', 'INTEGER'), ('version', 'TEXT')):
+        if column not in result_columns:
+            connection.execute(f'ALTER TABLE job_dataset_results ADD COLUMN {column} {kind}')
     connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_active_job
         ON update_jobs(dataset, update_window) WHERE state IN ('QUEUED','RUNNING')""")
     return connection
@@ -120,7 +131,9 @@ def record_dataset_result(data_root: Path, job_id: str, dataset_id: str, label: 
                           state: str, provider: str | None = None,
                           reason_code: str | None = None, error_type: str | None = None,
                           records_added: int | None = None, records_revised: int | None = None,
-                          latest_date: str | None = None) -> None:
+                          latest_date: str | None = None, *, fetch_status: str = 'UNKNOWN',
+                          verification_status: str = 'UNKNOWN', publication_status: str = 'UNKNOWN',
+                          duration_ms: int | None = None, version: str | None = None) -> None:
     """Persist a safe per-dataset outcome; retries update the same job row."""
     if state not in {"PUBLISHED", "UPDATED", "NO_NEW_ROWS", "PARTIAL", "FAILED", "SKIPPED", "UNKNOWN"}:
         raise ValueError("invalid dataset state")
@@ -128,15 +141,24 @@ def record_dataset_result(data_root: Path, job_id: str, dataset_id: str, label: 
         raise ValueError("reason_code must be a diagnostic code")
     if error_type and not error_type.replace("_", "").isalnum():
         raise ValueError("error_type must be a class name")
+    if duration_ms is not None and duration_ms < 0:
+        raise ValueError("duration_ms must not be negative")
     with _connect(data_root) as connection:
-        connection.execute("""INSERT INTO job_dataset_results VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        connection.execute("""INSERT INTO job_dataset_results
+          (job_id,dataset_id,label,state,provider,reason_code,error_type,records_added,
+           records_revised,latest_date,fetch_status,verification_status,publication_status,
+           duration_ms,version,recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(job_id,dataset_id) DO UPDATE SET
           label=excluded.label,state=excluded.state,provider=excluded.provider,
           reason_code=excluded.reason_code,error_type=excluded.error_type,
           records_added=excluded.records_added,records_revised=excluded.records_revised,
-          latest_date=excluded.latest_date,recorded_at=excluded.recorded_at""",
+          latest_date=excluded.latest_date,fetch_status=excluded.fetch_status,
+          verification_status=excluded.verification_status,
+          publication_status=excluded.publication_status,duration_ms=excluded.duration_ms,
+          version=excluded.version,recorded_at=excluded.recorded_at""",
           (job_id,dataset_id,label,state,provider,reason_code,error_type,
-           records_added,records_revised,latest_date,_now()))
+           records_added,records_revised,latest_date,fetch_status,verification_status,
+           publication_status,duration_ms,version,_now()))
 
 
 def get_job_detail(data_root: Path, job_id: str) -> dict | None:
@@ -149,7 +171,7 @@ def get_job_detail(data_root: Path, job_id: str) -> dict | None:
         connection.row_factory = sqlite3.Row
         exists = connection.execute("SELECT 1 FROM sqlite_master WHERE name='job_dataset_results'").fetchone()
         datasets = ([dict(row) for row in connection.execute(
-            "SELECT dataset_id,label,state,provider,reason_code,error_type,records_added,records_revised,latest_date,recorded_at FROM job_dataset_results WHERE job_id=? ORDER BY dataset_id",
+            "SELECT dataset_id,label,state,provider,reason_code,error_type,records_added,records_revised,latest_date,fetch_status,verification_status,publication_status,duration_ms,version,recorded_at FROM job_dataset_results WHERE job_id=? ORDER BY dataset_id",
             (job_id,))] if exists else [])
     legacy = not datasets
     if legacy and job["state"] == "PARTIAL" and job["stage"] == "PUBLISHED_WITH_PARTIAL_FAILURE":

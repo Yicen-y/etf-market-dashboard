@@ -43,6 +43,29 @@ def test_sync_stores_all_series_and_verifiable_raw_payloads(tmp_path):
                    db.execute("SELECT raw_payload,raw_sha256 FROM industry_total_return_batches"))
 
 
+def test_one_industry_fetch_failure_keeps_the_previous_industry_batch(tmp_path, monkeypatch):
+    selected = (("H20596", "煤炭", "周期"), ("H00819", "有色金属", "周期"))
+    monkeypatch.setattr(industry_sync, "INDICES", selected)
+    database = tmp_path / "market.db"
+    calendar = lambda *_: ["20190102", "20190103"]
+    sync(database, start="20190101", end="20190103",
+         fetcher=lambda code, *_: result(code), calendar_fetcher=calendar)
+    with sqlite3.connect(database) as db:
+        before = db.execute("SELECT index_code,trade_date,close_value,batch_id "
+                            "FROM industry_total_return_prices ORDER BY index_code,trade_date").fetchall()
+    def one_fails(code, *_):
+        if code == "H00819":
+            raise TimeoutError("one CSI industry endpoint timed out")
+        return result(code)
+    with pytest.raises(TimeoutError):
+        sync(database, start="20190101", end="20190103", fetcher=one_fails,
+             calendar_fetcher=calendar)
+    with sqlite3.connect(database) as db:
+        after = db.execute("SELECT index_code,trade_date,close_value,batch_id "
+                           "FROM industry_total_return_prices ORDER BY index_code,trade_date").fetchall()
+    assert after == before
+
+
 def test_incremental_sync_fetches_only_tail_and_updates_revisions(tmp_path, monkeypatch):
     monkeypatch.setattr(industry_sync, "INDICES", (("H20596", "煤炭", "周期"),))
     database = tmp_path / "market.db"
@@ -82,13 +105,18 @@ def test_incremental_sync_fetches_only_tail_and_updates_revisions(tmp_path, monk
 
 def test_daily_command_runs_incremental_industry_sync_and_verify_only_skips_it(monkeypatch, capsys):
     calls = []
-    monkeypatch.setattr(daily_verified, "run_daily", lambda **kwargs: {
-        "through": "20261117", "indexes": {}, "publication": {"status": "PUBLISHED"}})
-    monkeypatch.setattr(daily_verified, "sync_industry_total_return", lambda **kwargs: (
-        calls.append(kwargs) or [{"added": 1, "revised": 2}] * 17))
+    def fake_daily(**kwargs):
+        calls.append(kwargs)
+        return {"through": "20261117", "indexes": {}, "publication": {"status": "PUBLISHED"},
+                "datasets": [] if not kwargs["publish"] else [
+                    {"dataset_id": "industry_total_return", "state": "PUBLISHED",
+                     "records_added": 17, "records_revised": 34},
+                    {"dataset_id": "wind_all_a", "state": "SKIPPED",
+                     "reason_code": "SKIPPED_MISSING_CREDENTIAL"}]}
+    monkeypatch.setattr(daily_verified, "run_daily", fake_daily)
     daily_verified.main(["--through", "20261117", "--industry-overlap-days", "5"])
-    assert calls == [{"end": "20261117", "overlap_days": 5}]
-    assert '"added": 17' in capsys.readouterr().out
+    assert calls[0]["industry_overlap_days"] == 5 and calls[0]["publish"] is True
+    assert '"records_added": 17' in capsys.readouterr().out
     daily_verified.main(["--verify-only", "--through", "20261117"])
-    assert len(calls) == 1
+    assert calls[1]["publish"] is False
     assert "SKIPPED_VERIFY_ONLY" in capsys.readouterr().out
