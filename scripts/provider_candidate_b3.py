@@ -18,7 +18,8 @@ from .provider_registry import ProviderRegistry
 from .provider_source_selection import SourceSelectionPolicy
 from .providers import DataRequest
 from .snapshot import read_dataset, read_manifest
-from .storage import activate_snapshot, commit_market_release, publish_snapshot, record_release_manifest
+from .storage import (activate_snapshot, commit_market_release, publish_snapshot,
+                      record_release_failure, record_release_manifest)
 from .validate_data import validate_index_records
 
 
@@ -248,6 +249,11 @@ class IsolatedCandidatePublisher:
             raise ValueError("isolated marked data directory required")
 
     def publish(self, outcome: CandidateOutcome, *, snapshot_id: str, fail_at: str | None = None) -> dict:
+        from .update_data import _exclusive_update
+        with _exclusive_update(self.root):
+            return self._publish_locked(outcome, snapshot_id=snapshot_id, fail_at=fail_at)
+
+    def _publish_locked(self, outcome: CandidateOutcome, *, snapshot_id: str, fail_at: str | None = None) -> dict:
         if not snapshot_id or not snapshot_id.replace("-", "").replace("_", "").isalnum():
             raise ValueError("invalid snapshot ID")
         record = outcome.record
@@ -290,8 +296,24 @@ class IsolatedCandidatePublisher:
         existing.update(updates)
         new_index["snapshot_id"] = snapshot_id
         new_index["flatRecords"] = sorted(existing.values(), key=lambda row: (row["tradeDate"], row["indexCode"]))
-        manifest = publish_snapshot(self.root, snapshot_id, new_etf, new_index, activate=False,
-                                    fetch_batch_id=record["batch_id"])
+        quality_report = {"status": "PASS", "index_gate": "PASS", "etf_gate": "UNCHANGED",
+                          "candidate_batch_id": record["batch_id"],
+                          "audit_request_sha256": record["request_sha256"],
+                          "audit_raw_sha256": record["raw_sha256"],
+                          "scope": "ISOLATED_TEST"}
+        publication_id = hashlib.sha256(f"b3-isolated:{record['batch_id']}".encode()).hexdigest()
+        try:
+            manifest = publish_snapshot(self.root, snapshot_id, new_etf, new_index, activate=False,
+                                        fetch_batch_id=record["batch_id"],
+                                        expected_previous_snapshot_id=old["snapshot_id"],
+                                        quality_gate_report=quality_report, publication_id=publication_id)
+            record_release_manifest(self.root / "market.db", {**manifest, "status": "staged"})
+        except Exception as error:
+            record_release_failure(self.root / "market.db",
+                                   {"snapshot_id": snapshot_id, "publication_id": publication_id,
+                                    "fetch_batch_id": record["batch_id"]},
+                                   stage="STAGING", error=error)
+            raise
         raw_rows = [{"symbol": row["indexCode"], "kind": "index", "trade_date": row["tradeDate"],
                      "value_raw": str(row["closeValue"]), "unit_raw": record["unit"],
                      "provider": record["provider_id"], "upstream_publisher": record["upstream_id"],
@@ -305,10 +327,17 @@ class IsolatedCandidatePublisher:
                       "quality_status": "PASS", "batch_id": record["batch_id"]}
                      for row in outcome.rows]
         sources = {(row["tradeDate"], row["indexCode"]): record["provider_id"] for row in outcome.rows}
-        commit_market_release(self.root / "market.db", raw_rows=raw_rows, quality_rows=[],
-                              etf_rows=[], index_rows=list(outcome.rows), updated_at=record["reviewed_at"],
-                              etf_sources={}, index_sources=sources, delete_index_keys=[],
-                              canonical_rows=canonical, canonical_delete_keys=[], manifest=manifest, fail_at=fail_at)
-        activate_snapshot(self.root, manifest)
-        record_release_manifest(self.root / "market.db", manifest)
+        stage = "DB_COMMIT"
+        try:
+            commit_market_release(self.root / "market.db", raw_rows=raw_rows, quality_rows=[],
+                                  etf_rows=[], index_rows=list(outcome.rows), updated_at=record["reviewed_at"],
+                                  etf_sources={}, index_sources=sources, delete_index_keys=[],
+                                  canonical_rows=canonical, canonical_delete_keys=[], manifest=manifest, fail_at=fail_at)
+            stage = "MANIFEST_ACTIVATION"
+            activate_snapshot(self.root, manifest)
+            stage = "COMPLETION_RECORD"
+            record_release_manifest(self.root / "market.db", manifest)
+        except Exception as error:
+            record_release_failure(self.root / "market.db", manifest, stage=stage, error=error)
+            raise
         return manifest

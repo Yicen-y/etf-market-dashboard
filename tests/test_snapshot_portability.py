@@ -53,8 +53,9 @@ def test_staged_release_preserves_previous_pointer_until_activation(tmp_path):
 def test_readiness_detects_corrupt_index_snapshot(tmp_path, monkeypatch):
     root = tmp_path / "data"
     root.mkdir()
-    publish_snapshot(root, "v1", {"snapshot_id": "v1", "records": [1]},
-                     {"snapshot_id": "v1", "records": [1], "strategyMetrics": {"core": [1]}})
+    publish_snapshot(root, "v1", {"snapshot_id": "v1", "records": [1], "flatRecords": []},
+                     {"snapshot_id": "v1", "records": [1], "flatRecords": [],
+                      "strategyMetrics": {"core": [1]}})
     monkeypatch.setattr(server, "DATA_ROOT", root)
     database = root / "etf_market.db"
     init_reliability_schema(database)

@@ -1,6 +1,7 @@
 """B3 candidate audit and isolated publisher tests. No production paths are used."""
 from dataclasses import replace
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -116,6 +117,21 @@ def test_qualified_mock_candidate_passes_existing_gate_then_activates_isolated_m
     assert calls == [("INDEX:CSI:H00922", "H00922")]
 
 
+def test_isolated_publisher_binds_quality_evidence_and_parent_version(tmp_path):
+    root, database, service, grant, _ = setup(tmp_path)
+    outcome = review(service, grant)
+    manifest = IsolatedCandidatePublisher(root).publish(outcome, snapshot_id="mock-new")
+    assert manifest["expected_previous_snapshot_id"] == "old"
+    assert manifest["quality_gate_report"]["status"] == "PASS"
+    assert manifest["quality_gate_report"]["candidate_batch_id"] == outcome.record["batch_id"]
+    with sqlite3.connect(database) as db:
+        row = db.execute("""SELECT publication_id,candidate_batch_id,previous_snapshot_id,
+            quality_gate_result,staged_at,db_committed_at,manifest_activated_at
+            FROM release_manifest WHERE snapshot_id='mock-new'""").fetchone()
+    assert row[0] and row[1:4] == ("batch-1", "old", "PASS")
+    assert all(row[4:])
+
+
 @pytest.mark.parametrize("change,expected,reason", [
     ({"provider_symbol": "H00821"}, "REJECTED", "SYMBOL_MISMATCH"),
     ({"result_symbol": "H00821"}, "REJECTED", "IDENTITY_CONFLICT"),
@@ -186,11 +202,12 @@ def test_repeated_candidate_batch_is_idempotent_and_conflict_is_rejected(tmp_pat
 def test_publisher_failure_keeps_old_database_and_manifest(tmp_path):
     root, database, service, grant, _ = setup(tmp_path)
     outcome = review(service, grant)
-    old_db = database.read_bytes()
     old_manifest = (root / "current_manifest.json").read_bytes()
     with pytest.raises(sqlite3.OperationalError):
         IsolatedCandidatePublisher(root).publish(outcome, snapshot_id="failed", fail_at="sqlite")
-    assert database.read_bytes() == old_db
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT close_value FROM index_prices WHERE index_code='H00922' ORDER BY trade_date DESC LIMIT 1").fetchone()[0] == 101.0
+        assert db.execute("SELECT status,failure_stage FROM release_manifest WHERE snapshot_id='failed'").fetchone() == ("failed", "DB_COMMIT")
     assert (root / "current_manifest.json").read_bytes() == old_manifest
     assert read_manifest(root)["snapshot_id"] == "old"
 
@@ -219,6 +236,26 @@ def test_duplicate_publish_of_same_batch_is_idempotent(tmp_path):
     assert database.read_bytes() == state
     assert read_manifest(root)["snapshot_id"] == "first"
     assert not (root / "releases" / "second").exists()
+
+
+def test_concurrent_duplicate_batch_uses_one_isolated_release(tmp_path):
+    root, database, service, grant, _ = setup(tmp_path)
+    outcome = review(service, grant)
+    def attempt(name):
+        try:
+            return IsolatedCandidatePublisher(root).publish(outcome, snapshot_id=name)
+        except OSError as error:
+            return error
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, ("first", "second")))
+    releases = [result for result in results if isinstance(result, dict)]
+    assert releases
+    assert all(result["snapshot_id"] == releases[0]["snapshot_id"] for result in releases)
+    retry = IsolatedCandidatePublisher(root).publish(outcome, snapshot_id="retry")
+    assert retry["snapshot_id"] == releases[0]["snapshot_id"]
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM release_manifest WHERE status='published'").fetchone()[0] == 1
+    assert read_manifest(root)["snapshot_id"] == releases[0]["snapshot_id"]
 
 
 def test_missing_day_duplicate_row_and_source_failure_stay_unpublished(tmp_path):
@@ -259,14 +296,15 @@ def test_candidate_requires_source_mapping_basis_and_explicit_selection(tmp_path
 def test_staging_failure_keeps_old_effective_version(tmp_path, monkeypatch):
     root, database, service, grant, _ = setup(tmp_path)
     outcome = review(service, grant)
-    before_db = database.read_bytes()
     before_manifest = (root / "current_manifest.json").read_bytes()
     def broken_stage(*args, **kwargs):
         raise RuntimeError("snapshot stage failed")
     monkeypatch.setattr("scripts.provider_candidate_b3.publish_snapshot", broken_stage)
     with pytest.raises(RuntimeError, match="stage failed"):
         IsolatedCandidatePublisher(root).publish(outcome, snapshot_id="stage-failure")
-    assert database.read_bytes() == before_db
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT close_value FROM index_prices WHERE index_code='H00922' ORDER BY trade_date DESC LIMIT 1").fetchone()[0] == 101.0
+        assert db.execute("SELECT status,failure_stage FROM release_manifest WHERE snapshot_id='stage-failure'").fetchone() == ("failed", "STAGING")
     assert (root / "current_manifest.json").read_bytes() == before_manifest
 
 

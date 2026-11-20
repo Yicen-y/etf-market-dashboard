@@ -8,7 +8,38 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
+
+
+_manifest_thread_lock = threading.Lock()
+
+
+@contextmanager
+def _manifest_activation_lock(data_root: Path):
+    """Serialize pointer compare-and-swap across threads and processes."""
+    with _manifest_thread_lock:
+        with (data_root / ".manifest.lock").open("a+b") as lock:
+            lock.seek(0)
+            lock.write(b"0")
+            lock.flush()
+            lock.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 SCHEMA = """
@@ -132,6 +163,16 @@ def init_reliability_schema(path: Path) -> None:
     init_database(path)
     with sqlite3.connect(path) as connection:
         connection.executescript(RELIABILITY_SCHEMA)
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(release_manifest)")}
+        for column in ("publication_id", "candidate_batch_id", "dataset_scope", "previous_snapshot_id",
+                       "quality_gate_result", "staged_at", "db_committed_at", "manifest_activated_at",
+                       "failed_at", "failure_stage", "failure_type", "recovery_action",
+                       "recovery_snapshot_id", "manifest_sha256"):
+            if column not in columns:
+                connection.execute(f"ALTER TABLE release_manifest ADD COLUMN {column} TEXT")
+        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_release_publication_id "
+                           "ON release_manifest(publication_id) WHERE publication_id IS NOT NULL "
+                           "AND status IN ('staged','prepared','published')")
 
 
 def record_observations(path: Path, rows: list[dict], connection=None) -> None:
@@ -245,15 +286,57 @@ def record_release_manifest(path: Path, manifest: dict, connection=None) -> None
         init_reliability_schema(path)
         with sqlite3.connect(path) as own_connection:
             return record_release_manifest(path, manifest, own_connection)
+    state = manifest.get("status")
+    if state not in {"staged", "prepared", "published", "failed", "aborted"}:
+        raise ValueError("invalid release state")
+    existing = connection.execute("SELECT status FROM release_manifest WHERE snapshot_id=?",
+                                  (manifest["snapshot_id"],)).fetchone()
+    allowed = {"staged": {"staged", "prepared", "failed", "aborted"},
+               "prepared": {"prepared", "published", "aborted"},
+               "published": {"published"}, "failed": {"failed"}, "aborted": {"aborted"}}
+    if existing and state not in allowed.get(existing[0], set()):
+        raise ValueError(f"invalid release state transition: {existing[0]} -> {state}")
+    now = datetime.now(timezone.utc).isoformat()
+    report = manifest.get("quality_gate_report")
+    staged_file = path.parent / "releases" / manifest["snapshot_id"] / "manifest.json"
+    staged_hash = hashlib.sha256(staged_file.read_bytes()).hexdigest() if staged_file.is_file() else None
+    columns = ("snapshot_id", "created_at", "status", "data_start_end", "provider_summary",
+               "raw_hashes", "validation_report_hash", "formula_version", "code_revision",
+               "published_at", "publication_id", "candidate_batch_id", "dataset_scope",
+               "previous_snapshot_id", "quality_gate_result", "staged_at", "db_committed_at",
+               "manifest_activated_at", "failed_at", "failure_stage", "failure_type",
+               "recovery_action", "recovery_snapshot_id", "manifest_sha256")
+    values = (manifest["snapshot_id"], manifest.get("created_at") or now, state,
+              manifest.get("data_start_end"), json.dumps(manifest.get("provider_summary", {}), ensure_ascii=False),
+              json.dumps(manifest.get("sha256", {}), ensure_ascii=False),
+              manifest.get("validation_report_hash"), manifest.get("formula_version", "prism-v2"),
+              manifest.get("code_revision", "working-tree"), now if state == "published" else None,
+              manifest.get("publication_id"), manifest.get("fetch_batch_id"),
+              manifest.get("dataset_scope", "etf,index"), manifest.get("expected_previous_snapshot_id"),
+              report.get("status") if isinstance(report, dict) else None,
+              now if state == "staged" else None, now if state == "prepared" else None,
+              now if state == "published" else None, now if state == "failed" else None,
+              manifest.get("failure_stage"), manifest.get("failure_type"),
+              manifest.get("recovery_action"), manifest.get("recovery_snapshot_id"), staged_hash)
+    update = ",".join(f"{column}=COALESCE(excluded.{column},release_manifest.{column})"
+                      for column in columns[3:])
     connection.execute(
-            """INSERT OR REPLACE INTO release_manifest
-               (snapshot_id,created_at,status,data_start_end,provider_summary,raw_hashes,validation_report_hash,formula_version,code_revision,published_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (manifest["snapshot_id"], manifest.get("created_at"), manifest.get("status"), manifest.get("data_start_end"), json.dumps(manifest.get("provider_summary", {}), ensure_ascii=False), json.dumps(manifest.get("sha256", {}), ensure_ascii=False), manifest.get("validation_report_hash"), manifest.get("formula_version", "prism-v2"), manifest.get("code_revision", "working-tree"), manifest.get("created_at") if manifest.get("status") == "published" else None),
-        )
+        f"INSERT INTO release_manifest ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)}) "
+        f"ON CONFLICT(snapshot_id) DO UPDATE SET status=excluded.status,{update}", values)
 
 
-def publish_snapshot(data_root: Path, snapshot_id: str, etf_payload: dict, index_payload: dict, *, fail_at: str | None = None, activate: bool = True, fetch_batch_id: str | None = None, prepublish_fingerprint: str | None = None, expected_raw_count: int | None = None, expected_canonical_count: int | None = None) -> dict:
+def record_release_failure(path: Path, manifest: dict, *, stage: str, error: Exception) -> None:
+    """Record a sanitized failure; a committed release remains recoverable."""
+    init_reliability_schema(path)
+    with sqlite3.connect(path) as connection:
+        previous = connection.execute("SELECT status FROM release_manifest WHERE snapshot_id=?",
+                                      (manifest["snapshot_id"],)).fetchone()
+        state = "prepared" if previous and previous[0] == "prepared" else "failed"
+        record_release_manifest(path, {**manifest, "status": state,
+                                       "failure_stage": stage, "failure_type": type(error).__name__}, connection)
+
+
+def publish_snapshot(data_root: Path, snapshot_id: str, etf_payload: dict, index_payload: dict, *, fail_at: str | None = None, activate: bool = True, fetch_batch_id: str | None = None, prepublish_fingerprint: str | None = None, expected_raw_count: int | None = None, expected_canonical_count: int | None = None, expected_previous_snapshot_id: str | None = None, quality_gate_report: dict | None = None, publication_id: str | None = None) -> dict:
     """Stage both payloads then atomically switch one manifest pointer."""
     release_dir = data_root / "releases" / snapshot_id
     release_dir.mkdir(parents=True, exist_ok=False)
@@ -271,6 +354,11 @@ def publish_snapshot(data_root: Path, snapshot_id: str, etf_payload: dict, index
         "prepublish_fingerprint": prepublish_fingerprint,
         "expected_raw_count": expected_raw_count,
         "expected_canonical_count": expected_canonical_count,
+        "expected_previous_snapshot_id": expected_previous_snapshot_id,
+        "quality_gate_report": quality_gate_report,
+        "validation_report_hash": (hashlib.sha256(json.dumps(quality_gate_report, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+                                   if quality_gate_report is not None else None),
+        "publication_id": publication_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "status": "published",
         "files": {"etf": etf_path.relative_to(data_root).as_posix(), "index": index_path.relative_to(data_root).as_posix()},
@@ -294,11 +382,21 @@ def activate_snapshot(data_root: Path, manifest: dict) -> None:
     publication targets: replacing two files cannot form one atomic snapshot.
     """
     from .snapshot import read_dataset
+    from .snapshot import read_manifest
     for key in ("etf", "index"):
         read_dataset(data_root, manifest, key)
-    manifest_tmp = data_root / "current_manifest.json.tmp"
-    manifest_tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    _replace_with_reader_retry(manifest_tmp, data_root / "current_manifest.json")
+    staged_file = data_root / "releases" / manifest["snapshot_id"] / "manifest.json"
+    if not staged_file.is_file():
+        raise ValueError("staged manifest is missing")
+    if json.loads(staged_file.read_text(encoding="utf-8")) != manifest:
+        raise ValueError("staged manifest differs from activation request")
+    with _manifest_activation_lock(data_root):
+        expected = manifest.get("expected_previous_snapshot_id")
+        if expected is not None and read_manifest(data_root)["snapshot_id"] != expected:
+            raise ValueError("snapshot version changed before activation")
+        manifest_tmp = data_root / "current_manifest.json.tmp"
+        manifest_tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        _replace_with_reader_retry(manifest_tmp, data_root / "current_manifest.json")
 
 
 def _replace_with_reader_retry(source: Path, target: Path) -> None:
@@ -346,40 +444,181 @@ def _database_matches_release(database: Path, etf: dict, index: dict, manifest: 
                     or manifest.get("expected_canonical_count") is not None and canonical_count != manifest["expected_canonical_count"]
                     or unlinked):
                     return False
-        return all(etf_values.get((row["tradeDate"], row["productCode"])) == row["closePrice"]
-                   for row in etf["flatRecords"]) and all(
-                   index_values.get((row["tradeDate"], row["indexCode"])) == row["closeValue"]
-                   for row in index["flatRecords"])
+        snapshot_etfs = {(row["tradeDate"], row["productCode"]): row["closePrice"]
+                         for row in etf["flatRecords"]}
+        snapshot_indexes = {(row["tradeDate"], row["indexCode"]): row["closeValue"]
+                            for row in index["flatRecords"]}
+        return etf_values == snapshot_etfs and index_values == snapshot_indexes
     except (OSError, sqlite3.Error, KeyError, TypeError):
         return False
+
+
+def assert_market_commit_matches_snapshot(database: Path, etf: dict, index: dict,
+                                          *, etf_incoming: list[dict], index_incoming: list[dict],
+                                          delete_index_keys: list[tuple[str, str]]) -> None:
+    """Reject a candidate whose planned DB transaction would differ from its files."""
+    database = Path(database).resolve()
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
+        etf_values = {(day, code): value for day, code, value in connection.execute(
+            "SELECT trade_date,product_code,close_price FROM etf_prices")}
+        index_values = {(day, code): value for day, code, value in connection.execute(
+            "SELECT trade_date,index_code,close_value FROM index_prices")}
+    etf_values.update({(row["tradeDate"], row["productCode"]): row["closePrice"]
+                       for row in etf_incoming})
+    for key in delete_index_keys:
+        index_values.pop(key, None)
+    index_values.update({(row["tradeDate"], row["indexCode"]): row["closeValue"]
+                         for row in index_incoming})
+    snapshot_etfs = {(row["tradeDate"], row["productCode"]): row["closePrice"]
+                     for row in etf["flatRecords"]}
+    snapshot_indexes = {(row["tradeDate"], row["indexCode"]): row["closeValue"]
+                        for row in index["flatRecords"]}
+    if etf_values != snapshot_etfs or index_values != snapshot_indexes:
+        raise ValueError("candidate snapshot does not match the planned SQLite market commit")
+
+
+def inspect_release(data_root: Path, database: Path) -> dict:
+    """Read-only publication diagnosis; the manifest pointer defines the live version."""
+    from .snapshot import read_dataset, read_manifest
+
+    data_root, database = Path(data_root).resolve(), Path(database).resolve()
+    report = {"state": "BLOCKED", "active_snapshot_id": None, "pending_snapshot_ids": [],
+              "recommendation": "Inspect the publication evidence before retrying."}
+    try:
+        manifest = read_manifest(data_root)
+        report["active_snapshot_id"] = manifest["snapshot_id"]
+        etf = read_dataset(data_root, manifest, "etf")
+        index = read_dataset(data_root, manifest, "index")
+        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "release_manifest" not in tables:
+                raise ValueError("release audit table unavailable")
+            pending = connection.execute("""SELECT snapshot_id FROM release_manifest
+                WHERE status IN ('staged','prepared') ORDER BY created_at""").fetchall()
+            report["pending_snapshot_ids"] = [row[0] for row in pending]
+        if pending:
+            report["state"] = "RECOVERY_REQUIRED"
+            report["recommendation"] = "Run python -m scripts.release_diagnostics --recover after checking the pending evidence."
+        elif _database_matches_release(database, etf, index, manifest):
+            report["state"] = "CONSISTENT"
+            report["recommendation"] = "No recovery action required."
+        else:
+            report["reason"] = "active snapshot and SQLite market facts differ"
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        report["reason"] = f"{type(error).__name__}: {error}"
+    return report
+
+
+def assert_market_read_version(data_root: Path, database: Path, expected_snapshot_id: str) -> None:
+    """Guard a mixed SQLite/snapshot HTTP response at both request boundaries."""
+    from .snapshot import read_manifest
+
+    data_root, database = Path(data_root).resolve(), Path(database).resolve()
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
+        pending = connection.execute("""SELECT 1 FROM release_manifest
+            WHERE status IN ('staged','prepared') LIMIT 1""").fetchone()
+    if pending:
+        raise ValueError("pending market publication requires recovery")
+    if read_manifest(data_root)["snapshot_id"] != expected_snapshot_id:
+        raise ValueError("market snapshot version changed during read")
+
+
+def _verify_recovery_gate(data_root: Path, database: Path, manifest: dict, index: dict) -> None:
+    """Require prior gate evidence; formal index changes pass the original gate again."""
+    from .config import DATA_ROOT
+    from .snapshot import DATASETS, read_dataset
+
+    report = manifest["quality_gate_report"]
+    scope = report.get("scope")
+    if scope == "FORMAL":
+        if (report.get("index_gate"), report.get("etf_gate"), report.get("reference_verification_required"),
+            report.get("candidate_batch_id")) != ("PASS", "PASS", True, manifest.get("fetch_batch_id")):
+            raise ValueError("formal quality gate evidence incomplete")
+        parent = manifest["expected_previous_snapshot_id"]
+        if parent == "legacy":
+            prior_manifest = {"snapshot_id": "legacy", "files": DATASETS.copy()}
+        else:
+            parent_file = data_root / "releases" / parent / "manifest.json"
+            prior_manifest = json.loads(parent_file.read_text(encoding="utf-8"))
+            if prior_manifest.get("snapshot_id") != parent:
+                raise ValueError("previous release identity mismatch")
+        previous = read_dataset(data_root, prior_manifest, "index")
+        old_values = {(row["tradeDate"], row["indexCode"]): row["closeValue"]
+                      for row in previous.get("flatRecords", [])}
+        changed = [row for row in index["flatRecords"]
+                   if old_values.get((row["tradeDate"], row["indexCode"])) != row["closeValue"]]
+        if report.get("changed_index_count") is not None and report["changed_index_count"] != len(changed):
+            raise ValueError("changed index count differs from gate evidence")
+        from .index_verification import gate_index_candidates
+        failures = gate_index_candidates(database, changed)
+        if failures:
+            raise ValueError(f"index quality gate rejected {len(failures)} recovered observations")
+    elif (scope in (None, "ISOLATED_TEST") and data_root != Path(DATA_ROOT).resolve()
+          and any((data_root / marker).is_file() for marker in (".c1-isolated", ".b3-isolated"))):
+        return
+    else:
+        raise ValueError("quality gate scope is not authorized for recovery")
 
 
 def recover_prepared_release(data_root: Path, database: Path) -> dict:
     """Finish a valid prepared release after a crash; never guess missing data."""
     from .snapshot import read_dataset, read_manifest
+    data_root, database = Path(data_root).resolve(), Path(database).resolve()
+    if not database.is_file():
+        return {"state": "NO_PENDING"}
+    init_reliability_schema(database)
     try:
         with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
             candidates = connection.execute(
-                "SELECT snapshot_id,created_at FROM release_manifest WHERE status='prepared' ORDER BY created_at DESC"
+                """SELECT snapshot_id,created_at,validation_report_hash,manifest_sha256
+                FROM release_manifest WHERE status='prepared' ORDER BY created_at DESC"""
             ).fetchall()
+            staged = connection.execute("""SELECT snapshot_id,manifest_sha256 FROM release_manifest
+                WHERE status='staged' ORDER BY created_at DESC""").fetchall()
     except (OSError, sqlite3.Error):
         return {"state": "NO_PENDING"}
+    if not candidates and staged:
+        current = read_manifest(data_root)
+        snapshot_id, staged_hash = staged[0]
+        manifest_path = data_root / "releases" / snapshot_id / "manifest.json"
+        try:
+            if not staged_hash or hashlib.sha256(manifest_path.read_bytes()).hexdigest() != staged_hash:
+                raise ValueError("staged manifest hash mismatch")
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if current["snapshot_id"] == snapshot_id:
+                raise ValueError("staged release is already active without a committed database")
+            if not manifest.get("prepublish_fingerprint") or market_fingerprint(database) != manifest["prepublish_fingerprint"]:
+                raise ValueError("database changed after staging")
+            with sqlite3.connect(database) as connection:
+                connection.execute("""UPDATE release_manifest SET status='failed',
+                    recovery_action='PRECOMMIT_ABORT',recovery_snapshot_id=?,failed_at=?
+                    WHERE snapshot_id=? AND status='staged'""",
+                    (current["snapshot_id"], datetime.now(timezone.utc).isoformat(), snapshot_id))
+            return {"state": "ABORTED", "snapshot_id": snapshot_id}
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+            return {"state": "BLOCKED", "snapshot_id": snapshot_id, "reason": str(error)}
     if not candidates:
         return {"state": "NO_PENDING"}
     current = read_manifest(data_root)
-    for snapshot_id, created_at in candidates:
+    for snapshot_id, created_at, stored_report_hash, stored_manifest_hash in candidates:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", snapshot_id or ""):
             return {"state": "BLOCKED", "snapshot_id": snapshot_id, "reason": "invalid release identifier"}
-        if current["snapshot_id"] == snapshot_id:
-            with sqlite3.connect(database) as connection:
-                connection.execute("UPDATE release_manifest SET status='published',published_at=? WHERE snapshot_id=?",
-                                   (datetime.now(timezone.utc).isoformat(), snapshot_id))
-            return {"state": "RECOVERED", "snapshot_id": snapshot_id}
-        if current.get("created_at") and created_at <= current["created_at"]:
-            continue
         manifest_path = data_root / "releases" / snapshot_id / "manifest.json"
         try:
+            if not stored_manifest_hash or hashlib.sha256(manifest_path.read_bytes()).hexdigest() != stored_manifest_hash:
+                raise ValueError("staged manifest hash mismatch")
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            report = manifest.get("quality_gate_report")
+            report_hash = (hashlib.sha256(json.dumps(report, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+                           if isinstance(report, dict) else None)
+            if (not report or report.get("status") != "PASS" or not stored_report_hash
+                or report_hash != stored_report_hash or manifest.get("validation_report_hash") != report_hash):
+                raise ValueError("quality gate evidence missing or invalid")
+            expected_parent = manifest.get("expected_previous_snapshot_id")
+            if not expected_parent or current["snapshot_id"] not in (expected_parent, snapshot_id):
+                raise ValueError("previous snapshot version mismatch")
+            if current["snapshot_id"] == snapshot_id and current != manifest:
+                raise ValueError("active manifest differs from staged release")
             if manifest["snapshot_id"] != snapshot_id or any(
                 not str(manifest["files"][key]).replace("\\", "/").startswith(f"releases/{snapshot_id}/")
                 for key in ("etf", "index")
@@ -387,18 +626,28 @@ def recover_prepared_release(data_root: Path, database: Path) -> dict:
                 raise ValueError("release identity mismatch")
             etf = read_dataset(data_root, manifest, "etf")
             index = read_dataset(data_root, manifest, "index")
+            _verify_recovery_gate(data_root, database, manifest, index)
             if not _database_matches_release(database, etf, index, manifest):
                 if manifest.get("prepublish_fingerprint") and market_fingerprint(database) == manifest["prepublish_fingerprint"]:
                     with sqlite3.connect(database) as connection:
                         connection.execute("UPDATE release_manifest SET status='aborted' WHERE snapshot_id=?", (snapshot_id,))
                     return {"state": "ABORTED", "snapshot_id": snapshot_id}
                 raise ValueError("database does not match staged release")
-            activate_snapshot(data_root, manifest)
+            activated = current["snapshot_id"] != snapshot_id
+            if activated:
+                activate_snapshot(data_root, manifest)
             with sqlite3.connect(database) as connection:
-                connection.execute("UPDATE release_manifest SET status='published',published_at=? WHERE snapshot_id=?",
-                                   (datetime.now(timezone.utc).isoformat(), snapshot_id))
+                now = datetime.now(timezone.utc).isoformat()
+                connection.execute("""UPDATE release_manifest SET status='published',published_at=?,
+                    manifest_activated_at=COALESCE(manifest_activated_at,?),recovery_action=?,
+                    recovery_snapshot_id=? WHERE snapshot_id=?""",
+                    (now, now, "ACTIVATED" if activated else "CONFIRMED_ACTIVE", snapshot_id, snapshot_id))
             return {"state": "RECOVERED", "snapshot_id": snapshot_id}
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+            with sqlite3.connect(database) as connection:
+                connection.execute("""UPDATE release_manifest SET recovery_action='BLOCKED',
+                    recovery_snapshot_id=?,failure_stage='RECOVERY',failure_type=? WHERE snapshot_id=?""",
+                    (current["snapshot_id"], type(error).__name__, snapshot_id))
             return {"state": "BLOCKED", "snapshot_id": snapshot_id, "reason": str(error)}
     return {"state": "SUPERSEDED"}
 

@@ -32,7 +32,8 @@ from scripts import credential_settings
 from scripts.ifind import fetch_index_history as fetch_ifind_index_history
 from scripts.industry_rotation import catalog as industry_rotation_catalog, prism as industry_rotation_prism
 from scripts.snapshot import read_manifest, read_dataset
-from scripts.storage import corroborating_raw_matches, recover_prepared_release
+from scripts.storage import corroborating_raw_matches, inspect_release, recover_prepared_release
+from scripts.release_read_guard import guard_market_read
 from scripts.data_center import build_data_center
 from scripts.data_center_detail import read_index_detail
 from scripts.index_verification import read_data_center_verification
@@ -53,8 +54,9 @@ async def lifespan(_app: FastAPI):
     try:
         with _exclusive_update(DATA_ROOT):
             recover_prepared_release(DATA_ROOT, DATABASE_PATH)
+            _app.state.market_release_diagnostic = inspect_release(DATA_ROOT, DATABASE_PATH)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-        pass  # /api/ready reports an unresolved prepared release.
+        _app.state.market_release_diagnostic = {"state": "BLOCKED", "active_snapshot_id": None}
     yield
 
 
@@ -82,6 +84,11 @@ async def protect_mutations(request: Request, call_next):
         except HTTPException:
             return JSONResponse({"detail": "management endpoint requires local access"}, status_code=403)
     return await call_next(request)
+
+
+@app.middleware("http")
+async def protect_market_reads(request: Request, call_next):
+    return await guard_market_read(request, call_next, DATA_ROOT, DATABASE_PATH)
 
 
 @app.get("/api/data-center")
@@ -458,11 +465,12 @@ def health():
     checks = {}
     manifest = None
     latest_dates = {}
+    pending = None
     try:
         with sqlite3.connect(DATABASE_PATH.as_uri() + "?mode=ro", uri=True) as connection:
             connection.execute("SELECT 1 FROM etf_prices LIMIT 1").fetchone()
             connection.execute("SELECT 1 FROM index_prices LIMIT 1").fetchone()
-            pending = connection.execute("SELECT COUNT(*) FROM release_manifest WHERE status='prepared'").fetchone()[0]
+            pending = connection.execute("SELECT COUNT(*) FROM release_manifest WHERE status IN ('staged','prepared')").fetchone()[0]
         checks["sqlite"] = "UP"
         checks["release"] = "UNHEALTHY" if pending else "UP"
     except (OSError, sqlite3.Error):
@@ -480,6 +488,10 @@ def health():
                 raise ValueError("strategy inputs unavailable")
             checks[key] = "UP"
             latest_dates[key] = payload.get("latestTradeDate")
+        diagnosis = inspect_release(DATA_ROOT, DATABASE_PATH)
+        app.state.market_release_diagnostic = diagnosis
+        if diagnosis["state"] != "CONSISTENT":
+            checks["release"] = "UNHEALTHY"
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         checks["snapshot"] = f"UNHEALTHY: {error}"
     ready = checks.get("sqlite") == checks.get("release") == "UP" and checks.get("etf") == checks.get("index") == "UP"
@@ -501,7 +513,7 @@ def health():
     if job_failed and ready:
         state = "DEGRADED"
     effective_state = "error" if job_failed else status["state"]
-    message = "最近更新任务未全部完成；仍使用上一有效发布版本" if job_failed else status["message"]
+    message = "最近更新任务未全部完成；正式行情版本以当前 Manifest 为准" if job_failed else status["message"]
     return {"state": effective_state, "message": message, "updatedAt": status["updatedAt"], "summary": status["summary"], "snapshot_id": manifest.get("snapshot_id") if manifest else None, "dataExists": ready, "healthState": state, "checks": checks, "freshness": {**latest_dates, "status": freshness}, "lastJob": {"job_id": last_job["job_id"], "state": last_job["state"]} if last_job else None}
 
 

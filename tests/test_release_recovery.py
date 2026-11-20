@@ -18,13 +18,19 @@ def _index(snapshot_id, value):
             "flatRecords": [{"tradeDate": "20260105", "indexCode": "H00300", "closeValue": value}]}
 
 
+VERIFIED_FIXTURE = {"status": "PASS", "index_gate": "PASS", "etf_gate": "PASS"}
+
+
 def test_recovery_promotes_only_database_matched_prepared_release(tmp_path):
     root = tmp_path / "data"
     root.mkdir()
+    (root / ".c1-isolated").write_text("test", encoding="utf-8")
     database = root / "market.db"
     init_reliability_schema(database)
     old = publish_snapshot(root, "old", _payload("old", 1.0), _index("old", 100.0))
-    new = publish_snapshot(root, "new", _payload("new", 2.0), _index("new", 200.0), activate=False)
+    new = publish_snapshot(root, "new", _payload("new", 2.0), _index("new", 200.0),
+                           activate=False, quality_gate_report=VERIFIED_FIXTURE,
+                           expected_previous_snapshot_id="old")
     record_release_manifest(database, {**new, "status": "prepared"})
     assert recover_prepared_release(root, database)["state"] == "BLOCKED"
     assert read_manifest(root)["snapshot_id"] == old["snapshot_id"]
@@ -39,10 +45,13 @@ def test_recovery_promotes_only_database_matched_prepared_release(tmp_path):
 def test_corrupt_prepared_release_never_replaces_current(tmp_path):
     root = tmp_path / "data"
     root.mkdir()
+    (root / ".c1-isolated").write_text("test", encoding="utf-8")
     database = root / "market.db"
     init_reliability_schema(database)
     publish_snapshot(root, "old", _payload("old", 1.0), _index("old", 100.0))
-    new = publish_snapshot(root, "new", _payload("new", 2.0), _index("new", 200.0), activate=False)
+    new = publish_snapshot(root, "new", _payload("new", 2.0), _index("new", 200.0),
+                           activate=False, quality_gate_report=VERIFIED_FIXTURE,
+                           expected_previous_snapshot_id="old")
     record_release_manifest(database, {**new, "status": "prepared"})
     (root / new["files"]["etf"]).write_text("{}", encoding="utf-8")
     assert recover_prepared_release(root, database)["state"] == "BLOCKED"
@@ -64,6 +73,7 @@ def test_staging_failure_never_switches_current_pointer(tmp_path, failure):
 def test_unmodified_database_aborts_staged_release(tmp_path):
     root = tmp_path / "data"
     root.mkdir()
+    (root / ".c1-isolated").write_text("test", encoding="utf-8")
     database = root / "market.db"
     init_reliability_schema(database)
     upsert_market_records_atomic(database, _payload("old", 1.0)["flatRecords"],
@@ -71,7 +81,9 @@ def test_unmodified_database_aborts_staged_release(tmp_path):
     publish_snapshot(root, "old", _payload("old", 1.0), _index("old", 100.0))
     digest = market_fingerprint(database)
     candidate = publish_snapshot(root, "new", _payload("new", 2.0), _index("new", 200.0),
-                                 activate=False, prepublish_fingerprint=digest)
+                                 activate=False, prepublish_fingerprint=digest,
+                                 quality_gate_report=VERIFIED_FIXTURE,
+                                 expected_previous_snapshot_id="old")
     record_release_manifest(database, {**candidate, "status": "prepared"})
     assert recover_prepared_release(root, database)["state"] == "ABORTED"
     assert read_manifest(root)["snapshot_id"] == "old"
@@ -116,10 +128,13 @@ def test_pointer_failure_keeps_old_release_then_recovers(tmp_path, monkeypatch):
     from scripts import storage
     root = tmp_path / "data"
     root.mkdir()
+    (root / ".c1-isolated").write_text("test", encoding="utf-8")
     database = root / "market.db"
     init_reliability_schema(database)
     publish_snapshot(root, "old", _payload("old", 1), _index("old", 100))
-    new = publish_snapshot(root, "new", _payload("new", 2), _index("new", 200), activate=False)
+    new = publish_snapshot(root, "new", _payload("new", 2), _index("new", 200),
+                           activate=False, quality_gate_report=VERIFIED_FIXTURE,
+                           expected_previous_snapshot_id="old")
     upsert_market_records_atomic(database, _payload("new", 2)["flatRecords"], _index("new", 200)["flatRecords"], "new")
     record_release_manifest(database, {**new, "status": "prepared"})
     original = storage.os.replace

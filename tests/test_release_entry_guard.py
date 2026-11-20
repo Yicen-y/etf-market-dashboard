@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from scripts import update_data
-from scripts.storage import init_reliability_schema
+from scripts.storage import init_reliability_schema, publish_snapshot
 from scripts import index_verification
 from scripts.config import INDEXES, PRODUCTS
 from scripts.fetch_data import FetchResult
@@ -156,8 +156,11 @@ def test_formal_updater_preserves_old_snapshot_for_only_unverified_new_index_poi
                         '20261118', '20261118', 'FETCHED'))
             db.execute('INSERT INTO index_reference_observations VALUES (?,?,?,?,?)',
                        ('batch', '20261118', 0, 5990 if scenario == 'point_mismatch' else 5991, None))
+    publish_snapshot(tmp_path, 'approved',
+                     {'snapshot_id': 'approved', 'records': [], 'flatRecords': []},
+                     {'snapshot_id': 'approved', 'records': [{'tradeDate': '20261117'}],
+                      'flatRecords': [{'tradeDate': '20261117', 'indexCode': 'H00300', 'closeValue': 5990.0}]})
     manifest = tmp_path / 'current_manifest.json'
-    manifest.write_text('{"snapshot_id":"approved"}', encoding='utf-8')
     prior = manifest.read_bytes()
     target = '20261118'
     days = []

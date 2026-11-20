@@ -15,7 +15,7 @@ from typing import Callable, Optional
 from .config import DATA_PATH, DATABASE_PATH, INDEX_DATA_PATH, INDEXES, INDEX_INCEPTION_DATES, INDEX_START_DATE, PRODUCT_START_DATES, PRODUCTS, START_DATE, STRATEGIES
 from .fetch_data import current_end_date, fetch_csi_total_return_history, fetch_exchange_trading_dates, fetch_index_history, fetch_index_history_etfirst, fetch_index_history_official, fetch_product_history, FetchResult, validate_fetch_result
 from .validate_data import validate_index_records, validate_records
-from .storage import activate_snapshot, commit_market_release, init_reliability_schema, market_fingerprint, read_index_records, read_records, record_observations, record_quality_issues, record_release_manifest, recover_prepared_release, publish_snapshot, save_raw_payload
+from .storage import activate_snapshot, assert_market_commit_matches_snapshot, commit_market_release, init_reliability_schema, inspect_release, market_fingerprint, read_index_records, read_records, record_observations, record_quality_issues, record_release_failure, record_release_manifest, recover_prepared_release, publish_snapshot, save_raw_payload
 from .nontrading_candidates import is_retired_nontrading_candidate
 from .nikkei_anchor_sync import sync_nikkei_anchor
 from .prism_metrics import PRISM_FORMULA_VERSION, calculate_prism_metrics, trim_to_analysis_ready
@@ -335,6 +335,10 @@ def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_da
         recovery = recover_prepared_release(DATA_PATH.parent, DATABASE_PATH)
         if recovery["state"] == "BLOCKED":
             raise RuntimeError(f"pending release requires review: {recovery['reason']}")
+        if read_manifest(DATA_PATH.parent)["snapshot_id"] != "legacy":
+            diagnosis = inspect_release(DATA_PATH.parent, DATABASE_PATH)
+            if diagnosis["state"] != "CONSISTENT":
+                raise RuntimeError(f"published market is inconsistent: {diagnosis.get('reason', diagnosis['state'])}")
         return _update_dataset(path, api_key, end_date, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification)
 
 
@@ -387,6 +391,16 @@ def same_published_market(data_root: Path, etf_payload: dict, index_payload: dic
         return result
     return current["snapshot_id"] if all(durable(old) == durable(new)
                                          for old, new in zip(previous, (etf_payload, index_payload))) else None
+
+
+def market_publication_id(previous_snapshot_id: str, etf_rows: list[dict], index_rows: list[dict]) -> str:
+    """Stable idempotency key for the parent version and changed market facts."""
+    facts = {
+        "previous_snapshot_id": previous_snapshot_id,
+        "etf": sorted((row["tradeDate"], row["productCode"], row["closePrice"]) for row in etf_rows),
+        "index": sorted((row["tradeDate"], row["indexCode"], row["closeValue"]) for row in index_rows),
+    }
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def legacy_h00922_recheck_dates(database: Path) -> list[str]:
@@ -822,24 +836,51 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
                 "snapshot_id": current_snapshot, "providerSummary": provider_summary,
                 "publicationStatus": "UNCHANGED",
                 "sourceIssues": current_issues}
+    assert_market_commit_matches_snapshot(DATABASE_PATH, output, index_output,
+                                          etf_incoming=incoming, index_incoming=index_incoming,
+                                          delete_index_keys=delete_keys)
     emit("STAGING")
-    manifest = publish_snapshot(DATA_PATH.parent, snapshot_id, output, index_output, activate=False,
-                                fetch_batch_id=batch_id, prepublish_fingerprint=fingerprint,
-                                expected_raw_count=len(raw_rows) + len(index_raw_rows),
-                                expected_canonical_count=len(expected_keys))
+    previous_snapshot_id = read_manifest(DATA_PATH.parent)["snapshot_id"]
+    publication_id = market_publication_id(previous_snapshot_id, changed_etfs, changed_indexes)
+    gate_report = {"status": "PASS", "scope": "FORMAL", "index_gate": "PASS", "etf_gate": "PASS",
+                   "reference_verification_required": True, "candidate_batch_id": batch_id,
+                   "changed_index_count": len(changed_indexes), "changed_etf_count": len(changed_etfs),
+                   "validated_at": updated_at}
+    failure_record = {"snapshot_id": snapshot_id, "created_at": updated_at,
+                      "publication_id": publication_id, "fetch_batch_id": batch_id,
+                      "expected_previous_snapshot_id": previous_snapshot_id,
+                      "quality_gate_report": gate_report}
+    try:
+        manifest = publish_snapshot(DATA_PATH.parent, snapshot_id, output, index_output, activate=False,
+                                    fetch_batch_id=batch_id, prepublish_fingerprint=fingerprint,
+                                    expected_raw_count=len(raw_rows) + len(index_raw_rows),
+                                    expected_canonical_count=len(expected_keys),
+                                    expected_previous_snapshot_id=previous_snapshot_id,
+                                    quality_gate_report=gate_report, publication_id=publication_id)
+        record_release_manifest(DATABASE_PATH, {**manifest, "status": "staged"})
+    except Exception as error:
+        record_release_failure(DATABASE_PATH, failure_record, stage="STAGING", error=error)
+        raise
     release_record = {**manifest, "provider_summary": provider_summary, "formula_version": PRISM_FORMULA_VERSION}
     canonical_rows = [{"symbol": row["productCode"], "kind": "etf", "trade_date": row["tradeDate"], "normalized_value": row["closePrice"], "normalized_unit": "元/份", "selection_reason": "current selected source", "fact_verified": False, "quality_status": "STRUCTURE_PASS_SOURCE_UNVERIFIED", "batch_id": batch_id} for row in changed_etfs]
     canonical_rows += [{"symbol": row["indexCode"], "kind": "index", "trade_date": row["tradeDate"], "normalized_value": row["closeValue"], "normalized_unit": "index_point", "selection_reason": "validated current release", "fact_verified": False, "quality_status": "STRUCTURE_PASS_SOURCE_UNVERIFIED", "batch_id": batch_id} for row in changed_indexes]
-    commit_market_release(DATABASE_PATH, raw_rows=raw_rows + index_raw_rows, quality_rows=legacy_issues,
-                          etf_rows=incoming, index_rows=index_incoming, updated_at=updated_at,
-                          etf_sources=source_by_key, index_sources=index_source_by_key,
-                          delete_index_keys=delete_keys, canonical_rows=canonical_rows,
-                          canonical_delete_keys=[] if require_reference_verification else
-                              [(row["indexCode"], row["tradeDate"]) for row in invalid_calendar_rows],
-                          manifest=release_record)
-    emit("PREPARED")
-    activate_snapshot(DATA_PATH.parent, manifest)
-    record_release_manifest(DATABASE_PATH, release_record)
+    release_stage = "DB_COMMIT"
+    try:
+        commit_market_release(DATABASE_PATH, raw_rows=raw_rows + index_raw_rows, quality_rows=legacy_issues,
+                              etf_rows=incoming, index_rows=index_incoming, updated_at=updated_at,
+                              etf_sources=source_by_key, index_sources=index_source_by_key,
+                              delete_index_keys=delete_keys, canonical_rows=canonical_rows,
+                              canonical_delete_keys=[] if require_reference_verification else
+                                  [(row["indexCode"], row["tradeDate"]) for row in invalid_calendar_rows],
+                              manifest=release_record)
+        emit("PREPARED")
+        release_stage = "MANIFEST_ACTIVATION"
+        activate_snapshot(DATA_PATH.parent, manifest)
+        release_stage = "COMPLETION_RECORD"
+        record_release_manifest(DATABASE_PATH, release_record)
+    except Exception as error:
+        record_release_failure(DATABASE_PATH, release_record, stage=release_stage, error=error)
+        raise
     issue_resolution = None
     if require_reference_verification:
         try:
