@@ -99,7 +99,8 @@ def market_failure_results(reason_code: str, *, error_type: str | None = None,
 
 def run_supplemental(database: Path, through: str, *, overlap_days: int = 7,
                      industry_sync=None, credential_check=None, wind_calendar=None,
-                     wind_sync=None, wind_cli_dir: Path | None = None) -> list[dict]:
+                     wind_sync=None, wind_cli_dir: Path | None = None,
+                     task_id: str | None = None) -> list[dict]:
     """Run industry and Wind tasks independently; never publish a guessed source."""
     industry_sync = industry_sync or sync_industry_total_return
     credential_check = credential_check or get_authorization
@@ -109,7 +110,9 @@ def run_supplemental(database: Path, through: str, *, overlap_days: int = 7,
     results = []
     started = monotonic()
     try:
-        rows = industry_sync(database=database, end=through, overlap_days=overlap_days)
+        industry_kwargs = {"task_id": task_id} if task_id else {}
+        rows = industry_sync(database=database, end=through, overlap_days=overlap_days,
+                             **industry_kwargs)
         successful = [row for row in rows if row.get('state', 'SUCCESS') in {'SUCCESS', 'NO_NEW_DATA'}]
         failed = [row for row in rows if row.get('state') in {'FAILED', 'PENDING_VERIFICATION', 'STALE'}]
         added = sum(row['added'] for row in successful)
@@ -134,13 +137,19 @@ def run_supplemental(database: Path, through: str, *, overlap_days: int = 7,
             results.append(_result('wind_all_a', 'SKIPPED', 'Wind MCP', latest_wind, started,
                                    reason='SKIPPED_MISSING_CREDENTIAL'))
         else:
+            wind_kwargs = {"task_id": task_id} if task_id else {}
             result = wind_sync(database, wind_calendar(),
-                               f'{through[:4]}-{through[4:6]}-{through[6:]}', skill_dir=wind_cli_dir)
+                               f'{through[:4]}-{through[4:6]}-{through[6:]}',
+                               skill_dir=wind_cli_dir, **wind_kwargs)
             state = 'NO_NEW_ROWS' if result['status'] == 'UNCHANGED' else 'PUBLISHED' if result['status'] == 'PASS' else 'FAILED'
-            results.append(_result('wind_all_a', state, 'Wind MCP', result.get('latest_date') or latest_wind,
-                                   started, added=result.get('inserted_rows'),
-                                   reason=None if state != 'FAILED' else 'VALIDATION_FAILED'))
+            item = _result('wind_all_a', state, 'Wind MCP', result.get('latest_date') or latest_wind,
+                           started, added=result.get('inserted_rows'),
+                           reason=None if state != 'FAILED' else 'VALIDATION_FAILED')
+            item['attempt_id'] = result.get('attempt_id')
+            results.append(item)
     except Exception as error:
-        results.append(_result('wind_all_a', 'FAILED', 'Wind MCP', latest_wind, started,
-                               reason=_reason(error), error_type=type(error).__name__))
+        item = _result('wind_all_a', 'FAILED', 'Wind MCP', latest_wind, started,
+                       reason=_reason(error), error_type=type(error).__name__)
+        item['attempt_id'] = getattr(error, 'audit_attempt_id', None)
+        results.append(item)
     return results

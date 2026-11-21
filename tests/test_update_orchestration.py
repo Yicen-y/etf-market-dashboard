@@ -200,7 +200,7 @@ def test_manual_market_failure_keeps_independent_supplemental_results(tmp_path, 
     monkeypatch.setattr(server, 'DATABASE_PATH', tmp_path / 'market.db')
     monkeypatch.setattr(server, 'run_daily', lambda **_k: {'through': '20261118', 'indexes': {}})
     monkeypatch.setattr(server, 'update_dataset', lambda **_k: (_ for _ in ()).throw(TimeoutError('source')))
-    monkeypatch.setattr(server, 'run_supplemental', lambda database, through: _subject().run_supplemental(
+    monkeypatch.setattr(server, 'run_supplemental', lambda database, through, **_k: _subject().run_supplemental(
         database, through, industry_sync=lambda **_k: [{'added': 1, 'revised': 0, 'last': through}],
         credential_check=lambda: None))
     response = TestClient(server.app).post('/api/jobs/update')
@@ -262,13 +262,14 @@ def test_industry_partial_success_preserves_series_outcomes(tmp_path):
 
 
 def test_legacy_manual_update_keeps_response_and_exposes_four_dataset_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, 'DATA_ROOT', tmp_path)
     monkeypatch.setattr(server, 'DATABASE_PATH', tmp_path / 'market.db')
     monkeypatch.setattr(server, 'update_dataset', lambda **_k: {
         'snapshot_id': 'market-v2', 'publicationStatus': 'PUBLISHED',
         'effectiveEndDate': '20261118', 'etfCount': 1, 'indexCount': 1,
         'strategyCount': 1, 'etfLatestTradeDate': '20261118',
         'indexLatestTradeDate': '20261118'})
-    monkeypatch.setattr(server, 'run_supplemental', lambda db, through: _subject().run_supplemental(
+    monkeypatch.setattr(server, 'run_supplemental', lambda db, through, **_k: _subject().run_supplemental(
         db, through, industry_sync=lambda **_kw: [{'added': 1, 'revised': 0, 'last': through}],
         credential_check=lambda: None))
     monkeypatch.setattr(server, 'health', lambda: {'state': server.status['state'],

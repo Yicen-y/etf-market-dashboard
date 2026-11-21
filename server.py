@@ -39,7 +39,7 @@ from scripts.data_center_detail import read_index_detail
 from scripts.index_verification import read_data_center_verification
 from scripts.source_approvals import record_approval
 from scripts.etf_corroboration import fetch_htbr_closes
-from scripts.jobs import claim_job, get_job, get_job_detail, heartbeat_job, recent_jobs, record_dataset_result, set_job
+from scripts.jobs import claim_job, get_job, get_job_detail, heartbeat_job, recent_jobs, record_dataset_result, record_dataset_rows, set_job
 import sqlite3
 from functools import lru_cache
 from scripts.snapshot import resolve_file
@@ -179,22 +179,14 @@ def _run_update_job(job_id: str) -> None:
     def record_supplemental(through: str) -> bool:
         """Persist both independent tasks even when one market component fails."""
         try:
-            rows = run_supplemental(DATABASE_PATH, through)
+            rows = run_supplemental(DATABASE_PATH, through, task_id=job_id)
         except Exception as error:
             rows = [{"dataset_id": "supplemental", "label": "补充指数任务", "state": "FAILED",
                      "provider": None, "reason_code": "ORCHESTRATION_FAILED",
                      "error_type": type(error).__name__, "fetch_status": "FAILED",
                      "verification_status": "NOT_RUN", "publication_status": "WITHHELD",
                      "duration_ms": 0, "version": None, "latest_date": None}]
-        for row in rows:
-            record_dataset_result(
-                DATA_ROOT, job_id, row["dataset_id"], row["label"], row["state"],
-                row.get("provider"), row.get("reason_code"), row.get("error_type"),
-                row.get("records_added"), row.get("records_revised"), row.get("latest_date"),
-                fetch_status=row.get("fetch_status", "UNKNOWN"),
-                verification_status=row.get("verification_status", "UNKNOWN"),
-                publication_status=row.get("publication_status", "UNKNOWN"),
-                duration_ms=row.get("duration_ms"), version=row.get("version"))
+        record_dataset_rows(DATA_ROOT, job_id, rows)
         return any(row["state"] not in {"PUBLISHED", "NO_NEW_ROWS"} for row in rows)
 
     def on_progress(stage: str) -> None:
@@ -230,7 +222,7 @@ def _run_update_job(job_id: str) -> None:
     try:
         verification = run_daily(database=DATABASE_PATH, data_root=DATA_ROOT, publish=False)
         summary = update_dataset(progress=on_progress, require_reference_verification=True,
-                                 end_date=verification["through"])
+                                 end_date=verification["through"], task_id=job_id)
         snapshot_id = summary.get("snapshot_id")
         unchanged = summary.get("publicationStatus") == "UNCHANGED"
         source_issues = summary.get("sourceIssues") or []
@@ -280,7 +272,8 @@ def _run_update_job(job_id: str) -> None:
         detail = str(error)
         if "fallback" in detail and "quarantined" in detail:
             try:
-                index_summary = update_dataset(index_only=True, progress=on_progress, require_reference_verification=True)
+                index_summary = update_dataset(index_only=True, progress=on_progress,
+                                               require_reference_verification=True, task_id=job_id)
                 record_dataset_result(DATA_ROOT, job_id, "index_prices", "指数行情", "PUBLISHED",
                                       "逐条来源见行情记录", latest_date=index_summary.get("indexLatestTradeDate"))
                 record_dataset_result(DATA_ROOT, job_id, "etf_prices", "ETF 行情", "SKIPPED",
@@ -373,6 +366,15 @@ def job_details(job_id: str):
     if detail is None:
         raise HTTPException(status_code=404, detail="job not found")
     return detail
+
+
+@app.get("/api/jobs/{job_id}/reconciliation")
+def job_reconciliation(job_id: str):
+    from scripts.task_reconciliation import inspect_task
+    try:
+        return inspect_task(DATA_ROOT, DATABASE_PATH, job_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 class CredentialRequest(BaseModel):
@@ -690,13 +692,22 @@ def snapshot_index_view(strategy: Optional[str] = None, codes: Optional[str] = N
 def update():
     if not update_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="数据正在更新，请稍候。")
-    status.update(state="updating", message="正在刷新全部 ETF、指数和策略数据……", summary=None)
+    job_id = None
     try:
+        job, created = claim_job(DATA_ROOT, "all_prices", date.today().isoformat(),
+                                 "legacy_web", reuse_success=False)
+        if not created:
+            raise HTTPException(status_code=409, detail="数据正在更新，请稍候。")
+        job_id = job["job_id"]
+        set_job(DATA_ROOT, job_id, state="RUNNING", stage="FETCHING")
+        status.update(state="updating", message="正在刷新全部 ETF、指数和策略数据……", summary=None)
         market_started = monotonic()
-        summary = update_dataset(require_reference_verification=True)
+        summary = update_dataset(require_reference_verification=True, task_id=job_id)
         duration_ms = max(0, round((monotonic() - market_started) * 1000))
         through = summary.get("effectiveEndDate") or summary.get("indexLatestTradeDate") or date.today().strftime("%Y%m%d")
-        datasets = market_results(summary, duration_ms=duration_ms) + run_supplemental(DATABASE_PATH, through)
+        datasets = market_results(summary, duration_ms=duration_ms) + run_supplemental(
+            DATABASE_PATH, through, task_id=job_id)
+        record_dataset_rows(DATA_ROOT, job_id, datasets)
         summary = {**summary, "datasets": datasets}
         partial = any(row["state"] not in {"PUBLISHED", "NO_NEW_ROWS"} for row in datasets)
         updated_at = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -712,12 +723,29 @@ def update():
             message += "；部分数据集未完成，请查看数据集结果"
         status.update(state="partial" if partial else "success", message=message,
                       updatedAt=updated_at, summary=summary)
+        set_job(DATA_ROOT, job_id, state="PARTIAL" if partial else "SUCCEEDED",
+                stage="PUBLISHED_WITH_PARTIAL_FAILURE" if partial else "PUBLISHED",
+                snapshot_id=summary.get("snapshot_id"),
+                publication_status="UNCHANGED" if summary.get("publicationStatus") == "UNCHANGED"
+                                   else "PUBLISHED")
         return health()
+    except HTTPException:
+        raise
     except Exception as error:
         through = date.today().strftime("%Y%m%d")
         datasets = market_failure_results("FETCH_OR_VALIDATION_FAILED", error_type=type(error).__name__,
                                           database=DATABASE_PATH)
-        datasets.extend(run_supplemental(DATABASE_PATH, through))
+        try:
+            datasets.extend(run_supplemental(DATABASE_PATH, through, task_id=job_id))
+        except Exception as supplemental_error:
+            datasets.append({"dataset_id": "supplemental", "label": "补充指数任务",
+                             "state": "FAILED", "provider": None,
+                             "reason_code": "ORCHESTRATION_FAILED",
+                             "error_type": type(supplemental_error).__name__})
+        if job_id:
+            record_dataset_rows(DATA_ROOT, job_id, datasets)
+            set_job(DATA_ROOT, job_id, state="FAILED", stage="FETCH_OR_VALIDATION_FAILED",
+                    error=type(error).__name__)
         status.update(state="error", message=str(error), summary={"datasets": datasets})
         raise HTTPException(status_code=502, detail=str(error)) from error
     finally:

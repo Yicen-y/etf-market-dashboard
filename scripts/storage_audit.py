@@ -85,7 +85,7 @@ def dataset_health(database: Path, data_root: Path) -> dict:
             return max(moves, default=None), invalid
 
         for code, name, _ in INDICES:
-            latest = (db.execute("""SELECT p.trade_date,p.close_value,p.batch_id,b.raw_sha256,b.raw_payload
+            latest = (db.execute("""SELECT p.trade_date,p.close_value,p.batch_id,b.raw_sha256,b.raw_payload,p.updated_at
                 FROM industry_total_return_prices p LEFT JOIN industry_total_return_batches b
                 ON b.batch_id=p.batch_id WHERE p.index_code=? ORDER BY p.trade_date DESC LIMIT 1""",
                 (code,)).fetchone() if {"industry_total_return_prices", "industry_total_return_batches"} <= tables else None)
@@ -97,6 +97,9 @@ def dataset_health(database: Path, data_root: Path) -> dict:
             last_failure = (db.execute("""SELECT reason_code,completed_at FROM industry_total_return_attempts
                 WHERE index_code=? AND state IN ('FAILED','PENDING_VERIFICATION')
                 ORDER BY completed_at DESC,rowid DESC LIMIT 1""", (code,)).fetchone()
+                if "industry_total_return_attempts" in tables else None)
+            last_verified = (db.execute("""SELECT MAX(completed_at) FROM industry_total_return_attempts
+                WHERE index_code=? AND state IN ('SUCCESS','NO_NEW_DATA')""", (code,)).fetchone()[0]
                 if "industry_total_return_attempts" in tables else None)
             evidence = ("HASH_VERIFIED" if latest and latest[3] and latest[4]
                         and hashlib.sha256(latest[4]).hexdigest() == latest[3] else "INCOMPLETE")
@@ -112,6 +115,8 @@ def dataset_health(database: Path, data_root: Path) -> dict:
                 "raw_evidence": evidence, "latest_attempt": attempt[0] if attempt else "NOT_RECORDED",
                 "latest_reason": attempt[1] if attempt else None,
                 "last_fetched_at": attempt[2] if attempt else None,
+                "last_verified_at": last_verified,
+                "last_effective_change_at": latest[5] if latest else None,
                 "last_attempt_raw_evidence": ("HASH_VERIFIED" if attempt and attempt[3] and attempt[4]
                     and hashlib.sha256(attempt[4]).hexdigest() == attempt[3] else "NOT_STORED"),
                 "revision_count": revisions, "freshness": "NOT_ASSESSED",
@@ -133,7 +138,7 @@ def dataset_health(database: Path, data_root: Path) -> dict:
                            {row[1] for row in db.execute("PRAGMA table_info(wind_index_daily_prices)")})
         wind_status_sql = "p.verification_status" if wind_has_status else "'UNVERIFIED'"
         wind = (db.execute(f"""SELECT p.trade_date,p.close_value,{wind_status_sql},p.batch_id,
-            b.raw_sha256,b.raw_response FROM wind_index_daily_prices p
+            b.raw_sha256,b.raw_response,b.fetched_at FROM wind_index_daily_prices p
             LEFT JOIN wind_index_kline_batches b ON b.batch_id=p.batch_id
             WHERE p.wind_code='881001.WI' ORDER BY p.trade_date DESC LIMIT 1""").fetchone()
             if {"wind_index_daily_prices", "wind_index_kline_batches"} <= tables else None)
@@ -145,6 +150,9 @@ def dataset_health(database: Path, data_root: Path) -> dict:
         wind_failure = (db.execute("""SELECT reason_code,completed_at FROM wind_index_update_attempts
             WHERE wind_code='881001.WI' AND state IN ('FAILED','PENDING_VERIFICATION')
             ORDER BY completed_at DESC,rowid DESC LIMIT 1""").fetchone()
+            if "wind_index_update_attempts" in tables else None)
+        wind_last_verified = (db.execute("""SELECT MAX(completed_at) FROM wind_index_update_attempts
+            WHERE wind_code='881001.WI' AND state IN ('SUCCESS','NO_NEW_DATA')""").fetchone()[0]
             if "wind_index_update_attempts" in tables else None)
         wind_evidence = ("HASH_VERIFIED" if wind and wind[4] and wind[5]
                          and hashlib.sha256(wind[5]).hexdigest() == wind[4] else "INCOMPLETE")
@@ -159,6 +167,8 @@ def dataset_health(database: Path, data_root: Path) -> dict:
             "latest_attempt": wind_attempt[0] if wind_attempt else "NOT_RECORDED",
             "latest_reason": wind_attempt[1] if wind_attempt else None,
             "last_fetched_at": wind_attempt[2] if wind_attempt else None,
+            "last_verified_at": wind_last_verified,
+            "last_effective_change_at": wind[6] if wind else None,
             "revision_count": wind_revisions, "freshness": "NOT_ASSESSED",
             "max_observed_daily_move_pct": wind_max_move,
             "invalid_value_count": wind_invalid,
@@ -197,8 +207,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--root", type=Path, default=DATA_PATH.parent)
     parser.add_argument("--database", type=Path, default=DATABASE_PATH)
     parser.add_argument("--dataset-health", action="store_true", help="Read-only per-dataset evidence and state")
+    parser.add_argument("--task-id", help="Include read-only task-to-effective-data reconciliation")
     args = parser.parse_args(argv)
     result = dataset_health(args.database, args.root) if args.dataset_health else inventory(args.root)
+    if args.task_id:
+        from .task_reconciliation import inspect_task
+        result["task_reconciliation"] = inspect_task(args.root, args.database, args.task_id)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

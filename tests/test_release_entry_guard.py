@@ -40,8 +40,10 @@ def test_private_update_also_rejects_disabled_gate_before_fetch(tmp_path, monkey
         update_data._update_dataset(require_reference_verification=False)
 
 
-def test_cli_formal_modes_always_request_reference_gate(monkeypatch, capsys):
+def test_cli_formal_modes_always_request_reference_gate(tmp_path, monkeypatch, capsys):
     calls = []
+    monkeypatch.setattr(update_data, 'DATA_PATH', tmp_path / 'etf_prices.json')
+    monkeypatch.setattr(update_data, 'DATABASE_PATH', tmp_path / 'market.db')
     monkeypatch.setattr(update_data, 'update_dataset', lambda **kwargs: (
         calls.append(kwargs) or {'publicationStatus': 'UNCHANGED'}))
     for args in ([], ['--index-only'], ['--h00922-only'],

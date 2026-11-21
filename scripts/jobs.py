@@ -161,6 +161,39 @@ def record_dataset_result(data_root: Path, job_id: str, dataset_id: str, label: 
            publication_status,duration_ms,version,_now()))
 
 
+def record_dataset_rows(data_root: Path, job_id: str, rows: list[dict]) -> None:
+    """Persist shared update results, including independent industry outcomes."""
+    for row in rows:
+        record_dataset_result(
+            data_root, job_id, row["dataset_id"], row.get("label", row["dataset_id"]), row["state"],
+            row.get("provider"), row.get("reason_code"), row.get("error_type"),
+            row.get("records_added"), row.get("records_revised"), row.get("latest_date"),
+            fetch_status=row.get("fetch_status", "UNKNOWN"),
+            verification_status=row.get("verification_status", "UNKNOWN"),
+            publication_status=row.get("publication_status", "UNKNOWN"),
+            duration_ms=row.get("duration_ms"), version=row.get("version"))
+        if row["dataset_id"] != "industry_total_return":
+            continue
+        for series in row.get("series", []):
+            if not series.get("code"):
+                continue  # Legacy/custom runners may only return an aggregate row.
+            state = series.get("state")
+            record_dataset_result(
+                data_root, job_id, f"industry_total_return:{series['code']}",
+                series.get("name", series["code"]),
+                "PUBLISHED" if state == "SUCCESS" else
+                "NO_NEW_ROWS" if state == "NO_NEW_DATA" else "FAILED",
+                "official_industry_http", series.get("reasonCode"),
+                records_added=series.get("added"), records_revised=series.get("revised"),
+                latest_date=series.get("last"),
+                fetch_status="FAILED" if state == "FAILED" else "SUCCESS",
+                verification_status="PENDING_VERIFICATION" if state == "PENDING_VERIFICATION"
+                                    else "PASS" if state in {"SUCCESS", "NO_NEW_DATA"}
+                                    else "FAILED",
+                publication_status="PUBLISHED" if state == "SUCCESS" else
+                                   "UNCHANGED" if state == "NO_NEW_DATA" else "WITHHELD")
+
+
 def get_job_detail(data_root: Path, job_id: str) -> dict | None:
     """Read current outcomes; label pre-migration job inference explicitly."""
     job = get_job(data_root, job_id)

@@ -136,20 +136,23 @@ def _failure_reason(error: Exception) -> tuple[str, str]:
 
 def _attempt(db: sqlite3.Connection, code: str, request_start: str, end: str, state: str,
              reason_code: str | None, started_at: str, result, count: int,
-             added: int, revised: int) -> None:
+             added: int, revised: int, task_id: str | None = None) -> str:
     now = datetime.now(timezone.utc).isoformat()
     raw = getattr(result, "raw_bytes", None)
     raw = raw if isinstance(raw, bytes) else None
+    attempt_id = f"{task_id}:{uuid.uuid4().hex}" if task_id else uuid.uuid4().hex
     db.execute("""INSERT INTO industry_total_return_attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-               (uuid.uuid4().hex, code, request_start, end, state, reason_code,
+               (attempt_id, code, request_start, end, state, reason_code,
                 started_at, now, "official_industry_http", getattr(result, "upstream", "CSI"),
                 f"{code}.CSI", "total_return", "industry-sync-v1",
                 hashlib.sha256(raw).hexdigest() if raw else None, raw, count, added, revised))
+    return attempt_id
 
 
 def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
          overlap_days: int = 7, full: bool = False,
-         fetcher=_fetch, calendar_fetcher=fetch_exchange_trading_dates, dry_run=False) -> list[dict]:
+         fetcher=_fetch, calendar_fetcher=fetch_exchange_trading_dates, dry_run=False,
+         task_id: str | None = None) -> list[dict]:
     if overlap_days < 1:
         raise ValueError("overlap_days must be positive")
     datetime.strptime(start, "%Y%m%d")
@@ -190,22 +193,31 @@ def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
             added = sum(day not in previous for day, _ in rows)
             revised = sum(day in previous and previous[day] != value for day, value in rows)
             state = "SUCCESS" if added or revised else "NO_NEW_DATA"
+            attempt_id = None
             if not rows:
                 if not dry_run:
                     with sqlite3.connect(database) as db:
-                        _attempt(db, code, request_start, end, state, None, started_at,
-                                 result, 0, 0, 0)
+                        attempt_id = _attempt(db, code, request_start, end, state, None, started_at,
+                                              result, 0, 0, 0, task_id)
                 summary.append({"code": code, "name": name, "state": state, "count": 0,
                                 "requestStart": request_start, "first": None, "last": latest,
-                                "added": 0, "revised": 0, "rawSha256": result.raw_sha256})
+                                "added": 0, "revised": 0, "rawSha256": result.raw_sha256,
+                                "attemptId": attempt_id})
                 continue
             if not dry_run:
                 now = datetime.now(timezone.utc).isoformat()
                 digest = hashlib.sha256(result.raw_bytes).hexdigest() if result.raw_bytes else None
                 batch_id = hashlib.sha256(f"{code}:{request_start}:{end}:{digest}".encode()).hexdigest()
-                with sqlite3.connect(database) as db:
+                with sqlite3.connect(database, timeout=10) as db:
                     db.execute("PRAGMA foreign_keys=ON")
+                    db.execute("BEGIN IMMEDIATE")
                     with db:
+                        current = dict(db.execute("""SELECT trade_date,close_value
+                            FROM industry_total_return_prices WHERE index_code=?
+                            AND trade_date BETWEEN ? AND ?""", (code, request_start, end)))
+                        added = sum(day not in current for day, _ in rows)
+                        revised = sum(day in current and current[day] != value for day, value in rows)
+                        state = "SUCCESS" if added or revised else "NO_NEW_DATA"
                         db.execute("""INSERT INTO industry_total_return_indices VALUES(?,?,?,?,?,?,?)
                             ON CONFLICT(index_code) DO UPDATE SET name=excluded.name,
                             rotation_category=excluded.rotation_category,provider_symbol=excluded.provider_symbol,
@@ -227,25 +239,27 @@ def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
                             source=excluded.source,batch_id=excluded.batch_id,updated_at=excluded.updated_at
                             WHERE industry_total_return_prices.close_value<>excluded.close_value""",
                             [(day, code, value, "CSI official HTTP", batch_id, now) for day, value in rows])
-                        _attempt(db, code, request_start, end, state, None, started_at,
-                                 result, len(rows), added, revised)
+                        attempt_id = _attempt(db, code, request_start, end, state, None, started_at,
+                                              result, len(rows), added, revised, task_id)
             summary.append({"code": code, "name": name, "state": state,
                             "count": len(rows), "requestStart": request_start,
                             "first": rows[0][0] if rows else None,
                             "last": rows[-1][0] if rows else latest,
                             "added": added, "revised": revised,
-                            "rawSha256": result.raw_sha256})
+                            "rawSha256": result.raw_sha256, "attemptId": attempt_id})
         except Exception as error:
             state, reason = _failure_reason(error)
+            attempt_id = None
             if not dry_run:
                 with sqlite3.connect(database) as db:
-                        _attempt(db, code, request_start, end, state, reason, started_at,
-                                 result, len(getattr(result, "rows", []) or []), 0, 0)
+                    attempt_id = _attempt(db, code, request_start, end, state, reason, started_at,
+                                          result, len(getattr(result, "rows", []) or []), 0, 0,
+                                          task_id)
             summary.append({"code": code, "name": name, "state": state,
                             "reasonCode": reason, "count": 0,
                             "requestStart": request_start, "first": None,
                             "last": max(existing.get(code, {}), default=None),
-                            "added": 0, "revised": 0,
+                            "added": 0, "revised": 0, "attemptId": attempt_id,
                             "rawSha256": (hashlib.sha256(result.raw_bytes).hexdigest()
                                           if isinstance(getattr(result, "raw_bytes", None), bytes)
                                           and result.raw_bytes else None)})
@@ -253,6 +267,8 @@ def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
 
 
 def main() -> None:
+    from .jobs import claim_job, record_dataset_rows, set_job
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path, default=DATABASE_PATH)
     parser.add_argument("--start", default="20190101")
@@ -262,9 +278,41 @@ def main() -> None:
     parser.add_argument("--full", action="store_true", help="re-fetch from --start")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(sync(args.database, start=args.start, end=args.end,
-                          overlap_days=args.overlap_days, full=args.full,
-                          dry_run=args.dry_run), ensure_ascii=False, indent=2))
+    if args.dry_run:
+        print(json.dumps(sync(args.database, start=args.start, end=args.end,
+                              overlap_days=args.overlap_days, full=args.full,
+                              dry_run=True), ensure_ascii=False, indent=2))
+        return
+    job, created = claim_job(args.database.parent, "industry_total_return",
+                             datetime.strptime(args.end, "%Y%m%d").date().isoformat(),
+                             "industry_cli", reuse_success=False)
+    if not created:
+        raise SystemExit("industry update already active for this window")
+    task_id = job["job_id"]
+    set_job(args.database.parent, task_id, state="RUNNING", stage="FETCHING")
+    try:
+        rows = sync(args.database, start=args.start, end=args.end,
+                    overlap_days=args.overlap_days, full=args.full, task_id=task_id)
+        passed = [row for row in rows if row["state"] in {"SUCCESS", "NO_NEW_DATA"}]
+        failed = [row for row in rows if row["state"] not in {"SUCCESS", "NO_NEW_DATA"}]
+        state = "PARTIAL" if passed and failed else "FAILED" if failed else "PUBLISHED" if any(
+            row["state"] == "SUCCESS" for row in rows) else "NO_NEW_ROWS"
+        record_dataset_rows(args.database.parent, task_id, [{
+            "dataset_id": "industry_total_return", "label": "行业全收益指数", "state": state,
+            "provider": "official_industry_http", "series": rows,
+            "records_added": sum(row["added"] for row in passed),
+            "records_revised": sum(row["revised"] for row in passed),
+            "latest_date": max((row.get("last") for row in passed if row.get("last")), default=None)}])
+        set_job(args.database.parent, task_id,
+                state="PARTIAL" if state == "PARTIAL" else "FAILED" if state == "FAILED" else "SUCCEEDED",
+                stage=state)
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        if failed:
+            raise SystemExit(1)
+    except Exception as error:
+        set_job(args.database.parent, task_id, state="FAILED", stage="INTERRUPTED",
+                error=type(error).__name__)
+        raise
 
 
 if __name__ == "__main__":

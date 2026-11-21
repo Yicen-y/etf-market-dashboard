@@ -104,7 +104,9 @@ def test_incremental_sync_fetches_only_tail_and_updates_revisions(tmp_path, monk
         assert db.execute("SELECT batch_id FROM industry_total_return_prices WHERE trade_date='20261110'").fetchone()[0] == original_batch
 
 
-def test_daily_command_runs_incremental_industry_sync_and_verify_only_skips_it(monkeypatch, capsys):
+def test_daily_command_runs_incremental_industry_sync_and_verify_only_skips_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(daily_verified, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(daily_verified, "DATABASE_PATH", tmp_path / "market.db")
     calls = []
     def fake_daily(**kwargs):
         calls.append(kwargs)

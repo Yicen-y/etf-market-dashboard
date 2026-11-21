@@ -328,7 +328,7 @@ def _exclusive_update(data_root: Path):
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True) -> dict:
+def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
     if not require_reference_verification:
         raise ValueError("reference verification is required for formal market releases")
     with _exclusive_update(DATA_PATH.parent):
@@ -339,7 +339,7 @@ def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_da
             diagnosis = inspect_release(DATA_PATH.parent, DATABASE_PATH)
             if diagnosis["state"] != "CONSISTENT":
                 raise RuntimeError(f"published market is inconsistent: {diagnosis.get('reason', diagnosis['state'])}")
-        return _update_dataset(path, api_key, end_date, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification)
+        return _update_dataset(path, api_key, end_date, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification, task_id=task_id)
 
 
 def reported_source_issues(issues: list[dict]) -> list[dict]:
@@ -433,7 +433,7 @@ def legacy_h00922_recheck_dates(database: Path) -> list[str]:
     return [day for day, _price, source in prices if source != "CSI official HTTP" or day not in certified]
 
 
-def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True) -> dict:
+def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
     if not require_reference_verification:
         raise ValueError("reference verification is required for formal market releases")
     emit = progress or (lambda _stage: None)
@@ -846,6 +846,8 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
                    "reference_verification_required": True, "candidate_batch_id": batch_id,
                    "changed_index_count": len(changed_indexes), "changed_etf_count": len(changed_etfs),
                    "validated_at": updated_at}
+    if task_id:
+        gate_report["task_id"] = task_id
     failure_record = {"snapshot_id": snapshot_id, "created_at": updated_at,
                       "publication_id": publication_id, "fetch_batch_id": batch_id,
                       "expected_previous_snapshot_id": previous_snapshot_id,
@@ -908,6 +910,9 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
 
 
 def main(argv=None) -> None:
+    from .jobs import claim_job, record_dataset_rows, set_job
+    from .update_orchestration import market_results
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--h00922-only", action="store_true", help="Backfill H00922 from AkShare without refreshing other series")
@@ -915,9 +920,36 @@ def main(argv=None) -> None:
     parser.add_argument("--end-date", help="Requested last date, YYYYMMDD")
     parser.add_argument("--require-reference-verification", action="store_true", help="Compatibility flag; formal releases always require reference verification")
     args = parser.parse_args(argv)
-    print(update_dataset(api_key=args.api_key, end_date=args.end_date, h00922_only=args.h00922_only,
-                         index_only=args.index_only,
-                         require_reference_verification=True))
+    window = (datetime.strptime(args.end_date, "%Y%m%d").date().isoformat() if args.end_date
+              else datetime.now().date().isoformat())
+    job, created = claim_job(DATA_PATH.parent, "index_prices" if args.index_only else "market_prices",
+                             window, "market_cli", reuse_success=False)
+    if not created:
+        raise SystemExit("market update already active for this window")
+    task_id = job["job_id"]
+    set_job(DATA_PATH.parent, task_id, state="RUNNING", stage="FETCHING")
+    try:
+        result = update_dataset(api_key=args.api_key, end_date=args.end_date,
+                                h00922_only=args.h00922_only, index_only=args.index_only,
+                                require_reference_verification=True, task_id=task_id)
+        rows = market_results(result)
+        if args.index_only:
+            rows = [row for row in rows if row["dataset_id"] == "index_prices"]
+        record_dataset_rows(DATA_PATH.parent, task_id, rows)
+        partial = any(row["state"] == "PARTIAL" for row in rows)
+        failed = any(row["state"] == "FAILED" for row in rows)
+        set_job(DATA_PATH.parent, task_id, state="FAILED" if failed else
+                "PARTIAL" if partial else "SUCCEEDED",
+                stage="RECONCILIATION_REQUIRED" if failed else
+                      "PUBLISHED_WITH_PARTIAL_FAILURE" if partial else
+                      "UNCHANGED" if result.get("publicationStatus") == "UNCHANGED" else "PUBLISHED",
+                snapshot_id=result.get("snapshot_id"),
+                publication_status=result.get("publicationStatus"))
+        print({**result, "task_id": task_id})
+    except Exception as error:
+        set_job(DATA_PATH.parent, task_id, state="FAILED", stage="INTERRUPTED",
+                error=type(error).__name__)
+        raise
 
 
 if __name__ == "__main__":

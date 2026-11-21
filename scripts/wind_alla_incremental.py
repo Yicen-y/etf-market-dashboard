@@ -47,15 +47,17 @@ class WindHistoricalRevision(ValueError):
 
 def _write_attempt(db: sqlite3.Connection, *, state: str, reason: str | None,
                    started_at: str, through: str, evidence: dict, latest: str | None,
-                   inserted: int = 0) -> None:
+                   inserted: int = 0) -> str:
     raw = evidence.get("raw")
+    attempt_id = evidence.setdefault("attempt_id", uuid.uuid4().hex)
     db.execute("""INSERT INTO wind_index_update_attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-               (uuid.uuid4().hex, CODE, evidence.get("begin"), through, state, reason,
+               (attempt_id, CODE, evidence.get("begin"), through, state, reason,
                 started_at, datetime.now(timezone.utc).isoformat(), "wind_mcp_index_kline", "Wind", CODE,
                 "unverified", "wind-kline-v1",
                 hashlib.sha256(raw).hexdigest() if raw else None,
                 raw if state not in {"SUCCESS", "NO_NEW_DATA"} else None,
                 evidence.get("count", 0), inserted, latest))
+    return attempt_id
 
 
 def _failure_state(error: Exception) -> tuple[str, str]:
@@ -139,10 +141,12 @@ def _fetch_wind(begin: str, end: str, skill_dir: Path) -> bytes:
 
 
 def incremental_update(db_path: Path, calendar_dates: set[str], through: str,
-                       raw_response: bytes | None = None, skill_dir: Path | None = None) -> dict:
+                       raw_response: bytes | None = None, skill_dir: Path | None = None,
+                       task_id: str | None = None) -> dict:
     """Run the existing guarded update, then preserve failures outside its rollback."""
     started_at = datetime.now(timezone.utc).isoformat()
-    evidence = {"raw": raw_response}
+    evidence = {"raw": raw_response,
+                "attempt_id": f"{task_id}:{uuid.uuid4().hex}" if task_id else uuid.uuid4().hex}
     with sqlite3.connect(db_path) as db:
         db.executescript(AUDIT_SCHEMA)
     try:
@@ -160,6 +164,7 @@ def incremental_update(db_path: Path, calendar_dates: set[str], through: str,
                     (CODE, error.day, error.old_close, error.new_close, error.old_batch_id,
                      hashlib.sha256(evidence["raw"]).hexdigest(),
                      datetime.now(timezone.utc).isoformat()))
+        error.audit_attempt_id = evidence["attempt_id"]
         raise
 
 
@@ -175,12 +180,14 @@ def _incremental_update(db_path: Path, calendar_dates: set[str], through: str,
         if through <= latest:
             _write_attempt(db, state="NO_NEW_DATA", reason=None, started_at=started_at,
                            through=through, evidence=evidence, latest=latest)
-            return {"status": "UNCHANGED", "latest_date": latest, "inserted_rows": 0}
+            return {"status": "UNCHANGED", "latest_date": latest, "inserted_rows": 0,
+                    "attempt_id": evidence["attempt_id"]}
         needed = sorted(day for day in calendar_dates if latest < day <= through)
         if not needed:
             _write_attempt(db, state="NO_NEW_DATA", reason=None, started_at=started_at,
                            through=through, evidence=evidence, latest=latest)
-            return {"status": "UNCHANGED", "latest_date": latest, "inserted_rows": 0}
+            return {"status": "UNCHANGED", "latest_date": latest, "inserted_rows": 0,
+                    "attempt_id": evidence["attempt_id"]}
         begin = (date.fromisoformat(latest) - timedelta(days=14)).isoformat()
         evidence["begin"] = begin
         if raw_response is None:
@@ -245,10 +252,13 @@ def _incremental_update(db_path: Path, calendar_dates: set[str], through: str,
         _write_attempt(db, state="SUCCESS", reason=None, started_at=started_at,
                        through=through, evidence=evidence, latest=through, inserted=len(needed))
         return {"status": "PASS", "inserted_rows": len(needed), "latest_date": through,
-                "calendar_sha256": result["calendar_sha256"]}
+                "calendar_sha256": result["calendar_sha256"],
+                "attempt_id": evidence["attempt_id"]}
 
 
 def main() -> None:
+    from .jobs import claim_job, record_dataset_result, set_job
+
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("verify", "incremental"))
     parser.add_argument("--database", type=Path, default=DATABASE_PATH)
@@ -257,14 +267,40 @@ def main() -> None:
     parser.add_argument("--through", default=completed_day.isoformat())
     parser.add_argument("--wind-cli-dir", type=Path, default=Path.home() / ".agents/skills/wind-mcp-skill")
     args = parser.parse_args()
-    calendar = _calendar_dates()
-    if not any(day >= args.through for day in calendar):
-        raise SystemExit("Trading calendar does not cover the requested through date")
     if args.mode == "verify":
+        calendar = _calendar_dates()
+        if not any(day >= args.through for day in calendar):
+            raise SystemExit("Trading calendar does not cover the requested through date")
         with sqlite3.connect(args.database) as db:
             result = verify_calendar(db, calendar, args.through)
     else:
-        result = incremental_update(args.database, calendar, args.through, skill_dir=args.wind_cli_dir)
+        job, created = claim_job(args.database.parent, "wind_all_a", args.through,
+                                 "wind_cli", reuse_success=False)
+        if not created:
+            raise SystemExit("Wind update already active for this window")
+        task_id = job["job_id"]
+        set_job(args.database.parent, task_id, state="RUNNING", stage="FETCHING")
+        try:
+            calendar = _calendar_dates()
+            if not any(day >= args.through for day in calendar):
+                raise ValueError("Trading calendar does not cover the requested through date")
+            result = incremental_update(args.database, calendar, args.through,
+                                        skill_dir=args.wind_cli_dir, task_id=task_id)
+            state = "PUBLISHED" if result["status"] == "PASS" else "NO_NEW_ROWS" if result[
+                "status"] == "UNCHANGED" else "FAILED"
+            record_dataset_result(args.database.parent, task_id, "wind_all_a", "万得全A", state,
+                                  "wind_mcp_index_kline", records_added=result.get("inserted_rows"),
+                                  latest_date=result.get("latest_date"),
+                                  fetch_status="SUCCESS" if state != "FAILED" else "FAILED",
+                                  verification_status="PASS" if state != "FAILED" else "FAILED",
+                                  publication_status="PUBLISHED" if state == "PUBLISHED" else
+                                                     "UNCHANGED" if state == "NO_NEW_ROWS" else "WITHHELD")
+            set_job(args.database.parent, task_id, state="SUCCEEDED" if state != "FAILED" else "FAILED",
+                    stage=state)
+        except Exception as error:
+            set_job(args.database.parent, task_id, state="FAILED", stage="INTERRUPTED",
+                    error=type(error).__name__)
+            raise
     print(json.dumps(result, ensure_ascii=False))
 
 
