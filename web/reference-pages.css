@@ -1,0 +1,15 @@
+/* Local reference surfaces; shared navigation and all other pages keep their styles. */
+body.reference-page { --primary:#2563eb; --primary-strong:#1d4ed8; --primary-bg:#eff6ff; --text-primary:#0f172a; --text-secondary:#64748b; --border:#e5e8ef; --surface:#fff; --surface-soft:#f1f4f8; --background:#f4f6f9; background:#f4f6f9; color:#0f172a; font-size:13px; font-variant-numeric:tabular-nums; }
+.reference-page .reference-card { background:white; border:1px solid #e5e8ef; border-radius:10px; box-shadow:0 1px 2px #0f172a04; min-width:0; }
+body.reference-page.dashboard-shell { --shell-sidebar-width:236px; }
+body.reference-page.dashboard-shell.sidebar-collapsed { --shell-sidebar-width:60px; }
+body.reference-page.dashboard-shell .dashboard-content { max-width:1760px; padding:16px 20px 28px; }
+body.reference-page.dashboard-shell .app-topbar { min-height:52px; padding:8px 20px; }
+body.reference-page.dashboard-shell .sidebar-brand { height:52px; }
+body.reference-page.dashboard-shell .app-topbar h1 { font-size:14px; }
+body.reference-page.dashboard-shell .sidebar-brand strong { font-size:14px; }
+body.reference-page.dashboard-shell .sidebar-standalone.active { background:#eff6ff; color:#2563eb; }
+.reference-page ::selection { background:#bfdbfe; color:#0f172a; }
+.reference-page :is(input,select) { caret-color:#2563eb; color-scheme:light; }
+.reference-page .table-wrap { scrollbar-width:thin; scrollbar-color:#cbd5e1 transparent; }
+@media(max-width:700px) { body.reference-page.dashboard-shell .dashboard-content { padding:12px 10px 24px; } body.reference-page.dashboard-shell .app-topbar { padding:8px 10px; } }

@@ -17,6 +17,9 @@ def test_fixture_snapshot_serves_core_business_endpoints(tmp_path, monkeypatch):
     with sqlite3.connect(database) as connection:
         connection.execute("""INSERT INTO etf_prices(trade_date,product_code,close_price,updated_at)
                             VALUES ('20261112','510330',1.25,'fixture')""")
+        connection.executemany("""INSERT INTO index_prices(trade_date,index_code,close_value,updated_at)
+                                VALUES ('20261112',?,?, 'fixture')""",
+                               (("H20903", 100.0), ("H00922", 110.0)))
     day = "20261112"
     snapshot_id = "fixture-v2"
     configs = [{"id": f"s{i}", "name": f"S{i}"} for i in range(8)]

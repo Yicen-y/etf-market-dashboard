@@ -10,6 +10,7 @@ from pathlib import Path
 from pypdf import PdfReader
 import requests
 
+from .evidence_paths import relative_evidence_path
 from .config import DATA_ROOT, INDEXES
 from .index_verification import OFFICIAL_IDENTITY, CSI_FACTSHEETS
 
@@ -39,7 +40,7 @@ def collect(output=DATA_ROOT / "verification" / "identity"):
             if not path.exists():
                 path.write_bytes(raw)
             entries[code] = {"status":"CAPTURED","source_url":url,"sha256":digest,
-                             "path":str(path),"bytes":len(raw),"base_date_claim":CSI_FACTSHEETS.get(code,(None,"20121231"))[1]}
+                             "path":relative_evidence_path(output.parent.parent, path),"bytes":len(raw),"base_date_claim":CSI_FACTSHEETS.get(code,(None,"20121231"))[1]}
         except Exception as exc:
             entries[code] = {"status":"UNAVAILABLE","source_url":url,"error_type":type(exc).__name__}
     result = {"collected_at":datetime.now(timezone.utc).isoformat(),"indexes":entries}

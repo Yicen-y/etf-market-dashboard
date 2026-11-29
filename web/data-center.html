@@ -1,26 +1,44 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script src="ui-bootstrap.js?v=20261129-style-prism"></script><script src="reading-ui.js?v=20261126-reading2"></script>
   <title>数据中心 · 投资分析看板</title>
-  <link rel="stylesheet" href="theme.css?v=20261115-hierarchy1"><link rel="stylesheet" href="ui-components.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="data-center.css?v=20261115-job-detail1">
+  <link rel="stylesheet" href="theme.css?v=20261122-component-fixes1"><link rel="stylesheet" href="ui-components.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="data-center.css?v=20261122-admission1">
+  <link rel="stylesheet" href="workbench-ui.css?v=20261122-3">
+<link rel="stylesheet" href="dashboard-shell.css?v=20261126-1">
+<link rel="stylesheet" href="ui-cohesion.css?v=20261126-reading2">
+<link rel="stylesheet" href="page-exports.css?v=20261128-export1"><script src="report-capture.js?v=20261128-export1" defer></script><script src="page-exports.js?v=20261128-export1" defer></script>
 </head>
 <body>
 <main class="dashboard-layout">
   <aside data-dashboard-navigation data-active-section="data-center"></aside>
   <div class="dashboard-content">
-    <header class="page-hero"><div class="page-heading"><p class="eyebrow">投资分析看板</p><h1>数据中心</h1>
-      <p class="subline">分别查看采集、结构校验和发布状态；未知来源不会被标为已核验。</p></div></header>
-    <p id="dc-message" role="status">正在读取诊断数据…</p>
-    <button class="dc-retry" id="dc-retry" type="button">重新读取</button>
-    <section class="panel"><h2>发布概览</h2><dl class="dc-summary" id="dc-summary"></dl></section>
-    <section class="panel"><h2>最近增量核验</h2><p class="dc-help">参考接口采集成功与新数据允许发布分别判定；核验失败的指数会单独列出。</p><dl class="dc-summary" id="dc-daily-summary"></dl><p id="dc-daily-failures" class="dc-help"></p></section>
-    <section class="panel"><h2>策略实际计算日期</h2><p class="dc-help">依据当前已发布快照逐日核对两条输入指数。计算日期晚于共同有效日会显示冲突；较早的计算日期会显示落后。</p><div class="table-wrap" tabindex="0"><table><thead><tr><th>策略</th><th>依赖指数</th><th>输入最新日期</th><th>共同有效日</th><th>实际计算截至</th><th>检查结果</th><th>快照版本</th></tr></thead><tbody id="dc-strategy-dates"></tbody></table></div></section>
-    <section class="panel"><div class="dc-heading"><h2>数据集概览</h2><label>按状态筛选
+    <header class="page-hero dc-hero"><div class="page-heading"><h1>数据中心</h1>
+      <p class="subline">查看数据发布、日期一致性和来源证据。</p></div>
+      <div class="dc-live-status"><p id="dc-message" role="status" aria-live="polite">正在读取诊断数据…</p><button class="dc-retry" id="dc-retry" type="button">重新读取</button></div>
+    </header>
+    <section class="panel dc-overview-panel" id="dc-summary-section" aria-labelledby="dc-summary-title"><div class="dc-section-heading"><div><h2 id="dc-summary-title">快照与数据状态</h2><p class="dc-section-note">采集、质量、历史记录与发布状态分别判断。</p></div><span id="dc-snapshot-label" class="dc-snapshot-label"></span></div>
+      <dl class="dc-summary" id="dc-summary"></dl>
+      <details class="dc-more-summary"><summary>查看完整诊断统计</summary><dl class="dc-summary dc-summary--secondary" id="dc-summary-extra"></dl></details>
+    </section>
+    <section class="panel dc-attention-panel" id="dc-attention-panel" aria-labelledby="dc-attention-title"><div class="dc-section-heading"><div><h2 id="dc-attention-title">需要查看</h2><p class="dc-section-note">只列出有记录的项目；点击可定位到对应明细。</p></div></div><div id="dc-attention-list" class="dc-attention-list"></div></section>
+    <nav class="dc-jump-nav" aria-label="数据中心页面导航"><a href="#sw-admission-section">申万准入</a><a href="#dc-daily-section">最近核验</a><a href="#dc-strategy-section">策略日期</a><a href="#dc-datasets-section">数据集</a><a href="#dc-series-section">逐序列状态</a><a href="#dc-records-section">核验记录</a><a href="#dc-operations-section">更新与存储</a></nav>
+    <section class="panel sw-admission" id="sw-admission-section" aria-labelledby="sw-admission-title">
+      <div class="dc-section-heading"><div><h2 id="sw-admission-title">申万行业数据准入</h2><p class="dc-section-note">Wind 为主源；符合政策的 Wind 单源可准入，AkShare 单源、冲突和质量警告仍需人工判断。</p></div><button id="sw-admission-reload" type="button">刷新队列</button></div>
+      <p id="sw-admission-summary" role="status">正在读取准入状态…</p>
+      <div class="sw-admission-toolbar"><label>按交易日筛选 <input id="sw-admission-day" type="date"></label><button id="sw-admission-filter" type="button">筛选</button><label>批量审核原因 <select id="sw-admission-group"><option value="">请选择日期与原因</option></select></label><button id="sw-admission-batch-preview" type="button">预览可批量审核记录</button></div>
+      <p id="sw-admission-batch-status" role="status"></p><div id="sw-admission-batch-records"></div>
+      <div class="sw-admission-batch-form"><label>审核理由 <input id="sw-admission-batch-reason" maxlength="200"></label><label>证据编号或说明 <input id="sw-admission-batch-evidence" maxlength="300"></label><button id="sw-admission-batch-approve" type="button" disabled>批准预览中的全部记录</button></div>
+      <p class="dc-help">窄屏可左右滑动表格查看来源证据及审核操作；完整版本见审核详情。</p><div class="table-wrap" tabindex="0"><table data-ui-key="sw-admission-rows" data-ui-table="数据中心"><thead><tr><th data-ui-column="column-0" data-ui-type="date" data-ui-essential="true">日期</th><th data-ui-column="column-1" data-ui-type="text">行业</th><th data-ui-column="column-2" data-ui-type="number">Wind</th><th data-ui-column="column-3" data-ui-type="number">AkShare</th><th data-ui-column="column-4" data-ui-type="number">相对差异</th><th data-ui-column="column-5" data-ui-type="text">待审原因 / QC</th><th data-ui-column="column-6" data-ui-type="text">来源批次 / 版本</th><th data-ui-column="column-7" data-ui-type="text" data-ui-status="true">状态</th><th data-ui-column="column-8" data-ui-type="text" data-ui-sort="false" data-ui-essential="true">操作</th></tr></thead><tbody id="sw-admission-rows"></tbody></table></div>
+    </section>
+    <dialog id="sw-admission-dialog" class="dc-review-dialog"><h2>申万候选记录审核</h2><p id="sw-admission-detail"></p><label>采用来源 <select id="sw-admission-source"><option value="WIND">Wind</option><option value="AKSHARE">AkShare</option></select></label><label>审核理由 <input id="sw-admission-reason" maxlength="200"></label><label>来源证据编号或说明 <input id="sw-admission-evidence" maxlength="300"></label><p id="sw-admission-decision-status" role="status"></p><div class="dc-review-actions"><button id="sw-admission-approve" type="button">批准指定来源</button><button id="sw-admission-reject" type="button">拒绝两源</button><button id="sw-admission-defer" type="button">暂缓</button><button id="sw-admission-close" type="button">关闭</button></div></dialog>
+    <section class="panel" id="dc-daily-section"><div class="dc-section-heading"><div><h2>最近增量核验</h2><p class="dc-section-note">参考采集、质量门禁和发布结果分开显示。</p></div><span id="dc-daily-date" class="dc-meta-label"></span></div><dl class="dc-summary dc-daily-summary" id="dc-daily-summary"></dl><p id="dc-daily-failures" class="dc-help"></p></section>
+    <section class="panel" id="dc-strategy-section"><div class="dc-section-heading"><div><h2>策略实际计算日期</h2><p class="dc-section-note">对照输入指数、共同有效日与策略快照，识别日期冲突或落后。</p></div><span id="dc-strategy-status" class="dc-meta-label"></span></div><div class="table-wrap" tabindex="0"><table data-ui-key="dc-strategy-dates" data-ui-table="数据中心"><thead><tr><th data-ui-column="column-0" data-ui-type="text" data-ui-essential="true">策略</th><th data-ui-column="column-1" data-ui-type="text">依赖指数</th><th data-ui-column="column-2" data-ui-type="date">输入最新日期</th><th data-ui-column="column-3" data-ui-type="text">共同有效日</th><th data-ui-column="column-4" data-ui-type="text">实际计算截至</th><th data-ui-column="column-5" data-ui-type="text" data-ui-status="true">检查结果</th><th data-ui-column="column-6" data-ui-type="text">快照版本</th></tr></thead><tbody id="dc-strategy-dates"></tbody></table></div></section>
+    <section class="panel" id="dc-datasets-section"><div class="dc-heading"><h2>数据集概览</h2><label>按状态筛选
       <select id="dc-filter" aria-describedby="dc-filter-help"><option value="all">全部数据集</option><option value="PUBLISHED">已发布</option><option value="FAILED">需要关注</option><option value="UNKNOWN">尚无发布数据</option></select>
-    </label></div><p id="dc-filter-help" class="dc-help">“已发布”表示有可读取的快照，仍可能有部分序列暂未更新；“需要关注”包含采集提醒、待审核候选或快照异常；“尚无发布数据”表示尚未形成可读取的快照。点击卡片可查看详细状态。</p><div id="dc-datasets" class="dc-datasets"></div></section>
-    <section class="panel"><h2>逐数据集状态</h2><p class="dc-help">采集、新鲜度、当前质量与发布分别判断。历史异常及原始来源另列；最新行情通过不代表历史问题已解决。</p>
+    </label></div><p id="dc-filter-help" class="dc-help">已发布表示存在可读取快照，不代表所有序列都已更新。展开卡片查看来源、校验和受影响看板。</p><div id="dc-datasets" class="dc-datasets"></div></section>
+    <section class="panel" id="dc-series-section"><div class="dc-section-heading"><div><h2>逐序列状态</h2><p class="dc-section-note">最新状态与历史来源证据分列；当前行情通过不代表历史问题已解决。</p></div><span id="dc-series-count" class="dc-meta-label"></span></div>
       <div class="dc-series-filters"><label>搜索名称或代码<input id="dc-series-search" type="search" placeholder="例如 H00919"></label>
         <label>类型<select id="dc-series-type"><option value="all">全部</option><option value="index">指数</option><option value="etf">ETF 行情</option><option value="flow">份额与资金流</option><option value="dividend">股息</option><option value="valuation">估值</option></select></label>
         <label>综合提醒<select id="dc-series-status"><option value="all">全部</option><option value="NORMAL">正常</option><option value="STALE">陈旧</option><option value="ANOMALY">历史异常</option><option value="FETCH_FAILED">取数失败</option><option value="UNKNOWN">未知</option></select></label>
@@ -29,17 +47,18 @@
         <label>当前质量<select id="dc-series-quality"><option value="all">全部</option><option value="PASS">通过</option><option value="ANOMALY">异常</option><option value="UNVERIFIED">尚未核验</option></select></label>
         <label>发布<select id="dc-series-release"><option value="all">全部</option><option value="PUBLISHED">已发布</option><option value="USING_PREVIOUS">沿用旧版</option><option value="NOT_PUBLISHED">未发布</option></select></label>
         <label>来源<select id="dc-series-source"><option value="all">全部来源</option></select></label></div>
-      <div class="table-wrap" tabindex="0"><table><thead><tr><th>名称 / 代码</th><th>类型</th><th>主来源 / 实际来源 / 上游</th><th>最近采集 / 参考</th><th>最新有效日 / 已发布截止</th><th>采集</th><th>新鲜度</th><th>当前质量</th><th>发布 / 版本</th><th>历史异常 / 原始来源</th><th>身份 / 参考证据</th><th>完整核验</th><th>操作</th></tr></thead><tbody id="dc-series"></tbody></table></div>
+      <p class="dc-help">上方筛选作用于全部序列；下表的排序和显示列仅改变当前结果。</p><div class="table-wrap" tabindex="0"><table data-ui-search="external" data-ui-status-filter="external" data-ui-key="dc-series" data-ui-table="数据中心"><thead><tr><th data-ui-column="column-0" data-ui-type="text" data-ui-essential="true">名称 / 代码</th><th data-ui-column="column-1" data-ui-type="text" data-ui-default-hidden="true">类型</th><th data-ui-column="column-2" data-ui-type="text" data-ui-default-hidden="true">主来源 / 实际来源 / 上游</th><th data-ui-column="column-3" data-ui-type="text" data-ui-default-hidden="true">最近采集 / 参考</th><th data-ui-column="column-4" data-ui-type="date" data-ui-essential="true">最新有效日 / 已发布截止</th><th data-ui-column="column-5" data-ui-type="text">采集</th><th data-ui-column="column-6" data-ui-type="text">新鲜度</th><th data-ui-column="column-7" data-ui-type="text" data-ui-status="true" data-ui-essential="true">当前质量</th><th data-ui-column="column-8" data-ui-type="text" data-ui-essential="true">发布 / 版本</th><th data-ui-column="column-9" data-ui-type="text" data-ui-default-hidden="true">历史异常 / 原始来源</th><th data-ui-column="column-10" data-ui-type="text" data-ui-default-hidden="true">身份 / 参考证据</th><th data-ui-column="column-11" data-ui-type="number" data-ui-default-hidden="true">完整核验</th><th data-ui-column="column-12" data-ui-type="text" data-ui-sort="false" data-ui-essential="true">操作</th></tr></thead><tbody id="dc-series"></tbody></table></div>
     </section>
     <dialog id="dc-index-dialog" aria-labelledby="dc-index-title" class="dc-review-dialog"><h2 id="dc-index-title">指数核验明细</h2><p id="dc-index-context"></p>
       <label>质量状态<select id="dc-index-status"><option value="all">全部</option><option value="VENDOR_DISAGREEMENT">供应商差异</option><option value="CALENDAR_EXCEPTION">日历例外</option><option value="CALENDAR_REVIEW">日历待复核</option><option value="NO_REFERENCE">无参考</option><option value="IDENTITY_UNCONFIRMED">身份待确认</option><option value="SOURCE_EVIDENCE_INCOMPLETE">来源证据不足</option><option value="PASS">通过</option></select></label>
       <div class="table-wrap" tabindex="0"><table><thead><tr><th>日期</th><th>本地</th><th>编制机构</th><th>华泰柏瑞</th><th>质量状态</th><th>来源证据</th></tr></thead><tbody id="dc-index-rows"></tbody></table></div>
       <div class="dc-review-actions"><button id="dc-index-close" type="button">关闭</button></div>
     </dialog>
-    <section class="panel"><h2>指数核验异常</h2><p class="dc-help">优先展示供应商差异与日历异常，最多 100 条。点击查看逐日来源证据；历史差异不会自动修改正式行情。</p><div class="table-wrap" tabindex="0"><table><thead><tr><th>指数</th><th>日期</th><th>本地</th><th>编制机构</th><th>华泰柏瑞</th><th>状态</th><th>操作</th></tr></thead><tbody id="dc-index-anomalies"></tbody></table></div></section>
-    <section class="panel"><h2>数据检查记录</h2><p class="dc-help">这里记录某条候选数据或某个来源遇到的问题，并不表示整个看板不可用。“提醒”表示稍后可重试；“已排除”表示异常记录未进入快照；“待审核”才需要核对价格并决定是否放行。下表展示最近记录。</p><div class="table-wrap" tabindex="0"><table>
-      <thead><tr><th>标的</th><th>类型</th><th>交易日</th><th>候选价</th><th>检查结果</th><th>处理情况</th><th>记录编号</th><th>操作</th></tr></thead><tbody id="dc-issues"></tbody>
-    </table></div></section>
+    <section class="dc-records-section" id="dc-records-section" aria-labelledby="dc-records-title"><div class="dc-section-heading dc-records-heading"><div><h2 id="dc-records-title">核验与问题记录</h2><p class="dc-section-note">查看逐日证据、候选数据处理记录和历史异常。</p></div></div>
+    <details class="panel dc-foldout" id="dc-index-anomaly-section"><summary><span>指数核验异常</span><span id="dc-index-anomaly-count" class="dc-count-label">读取中</span></summary><p class="dc-help">最多展示 100 条。历史差异不会自动修改正式行情；点击可查看逐日来源证据。</p><div class="table-wrap" tabindex="0"><table data-ui-key="dc-index-anomalies" data-ui-table="数据中心"><thead><tr><th data-ui-column="column-0" data-ui-type="text" data-ui-essential="true">指数</th><th data-ui-column="column-1" data-ui-type="date">日期</th><th data-ui-column="column-2" data-ui-type="number">本地</th><th data-ui-column="column-3" data-ui-type="number">编制机构</th><th data-ui-column="column-4" data-ui-type="number">华泰柏瑞</th><th data-ui-column="column-5" data-ui-type="text" data-ui-status="true">状态</th><th data-ui-column="column-6" data-ui-type="text" data-ui-sort="false" data-ui-essential="true">操作</th></tr></thead><tbody id="dc-index-anomalies"></tbody></table></div></details>
+    <details class="panel dc-foldout" id="dc-issues-section"><summary><span>数据检查记录</span><span id="dc-issues-count" class="dc-count-label">读取中</span></summary><p class="dc-help">提醒可稍后重试；已排除表示异常记录未进入快照；待审核记录需要核对价格及依据。下表展示最近记录。</p><div class="table-wrap" tabindex="0"><table data-ui-key="dc-issues" data-ui-table="数据中心">
+      <thead><tr><th data-ui-column="column-0" data-ui-type="text" data-ui-essential="true">标的</th><th data-ui-column="column-1" data-ui-type="text">类型</th><th data-ui-column="column-2" data-ui-type="date">交易日</th><th data-ui-column="column-3" data-ui-type="number">候选价</th><th data-ui-column="column-4" data-ui-type="text" data-ui-status="true">检查结果</th><th data-ui-column="column-5" data-ui-type="text">处理情况</th><th data-ui-column="column-6" data-ui-type="text">记录编号</th><th data-ui-column="column-7" data-ui-type="text" data-ui-sort="false" data-ui-essential="true">操作</th></tr></thead><tbody id="dc-issues"></tbody>
+    </table></div></details></section>
     <dialog id="dc-review-dialog" aria-labelledby="dc-review-title" class="dc-review-dialog">
       <h2 id="dc-review-title">候选价格详情</h2><p id="dc-review-status"></p>
       <div class="table-wrap"><table><thead><tr><th>交易日</th><th>新浪候选价</th><th>华泰柏瑞价</th><th>已发布价</th><th>差异</th></tr></thead><tbody id="dc-review-rows"></tbody></table></div>
@@ -47,13 +66,15 @@
       <p>人工放行仅适用于这份归档候选数据。请先核对所有日期与价格口径，放行后重新刷新才会尝试发布。</p>
       <div class="dc-review-actions"><button id="dc-review-approve" type="button">确认人工放行</button><button id="dc-review-close" type="button">关闭</button></div>
     </dialog>
-    <section class="panel"><h2>最近更新任务</h2><div class="table-wrap" tabindex="0"><table>
-      <thead><tr><th>任务编号</th><th>触发方式</th><th>状态</th><th>阶段</th><th>采集</th><th>校验</th><th>发布</th><th>开始</th><th>结束</th><th>原因</th><th>详情</th></tr></thead><tbody id="dc-jobs"></tbody>
-    </table></div></section>
-    <section class="panel"><h2>来源诊断</h2><p class="dc-help">仅展示仍晚于最近成功参考采集的失败诊断，不暴露访问凭据或响应正文。</p><div class="table-wrap" tabindex="0"><table><thead><tr><th>指数</th><th>来源</th><th>接口</th><th>错误</th><th>时间</th><th>响应哈希</th></tr></thead><tbody id="dc-provider-diagnostics"></tbody></table></div></section>
-    <section class="panel"><h2>版本与存储</h2><dl class="dc-summary" id="dc-version-summary"></dl><div class="table-wrap" tabindex="0"><table><thead><tr><th>版本</th><th>状态</th><th>发布时间</th></tr></thead><tbody id="dc-versions"></tbody></table></div></section>
+    <section class="dc-operations-section" id="dc-operations-section" aria-labelledby="dc-operations-title"><div class="dc-section-heading dc-records-heading"><div><h2 id="dc-operations-title">更新与存储</h2><p class="dc-section-note">追踪更新任务、来源恢复情况和快照存储。</p></div></div>
+    <details class="panel dc-foldout" id="dc-jobs-section"><summary><span>最近更新任务</span><span id="dc-jobs-count" class="dc-count-label">读取中</span></summary><div class="table-wrap" tabindex="0"><table data-ui-key="dc-jobs" data-ui-table="数据中心">
+      <thead><tr><th data-ui-column="column-0" data-ui-type="text" data-ui-essential="true">任务编号</th><th data-ui-column="column-1" data-ui-type="text">触发方式</th><th data-ui-column="column-2" data-ui-type="text" data-ui-status="true">状态</th><th data-ui-column="column-3" data-ui-type="text">阶段</th><th data-ui-column="column-4" data-ui-type="text">采集</th><th data-ui-column="column-5" data-ui-type="text">校验</th><th data-ui-column="column-6" data-ui-type="text">发布</th><th data-ui-column="column-7" data-ui-type="text">开始</th><th data-ui-column="column-8" data-ui-type="text">结束</th><th data-ui-column="column-9" data-ui-type="text">原因</th><th data-ui-column="column-10" data-ui-type="text" data-ui-sort="false" data-ui-essential="true">详情</th></tr></thead><tbody id="dc-jobs"></tbody>
+    </table></div></details>
+    <details class="panel dc-foldout" id="dc-provider-section"><summary><span>来源诊断</span><span id="dc-provider-count" class="dc-count-label">读取中</span></summary><p class="dc-help">仅展示仍晚于最近成功参考采集的失败诊断，不暴露访问凭据或响应正文。</p><div class="table-wrap" tabindex="0"><table data-ui-key="dc-provider-diagnostics" data-ui-table="数据中心"><thead><tr><th data-ui-column="column-0" data-ui-type="text" data-ui-essential="true">指数</th><th data-ui-column="column-1" data-ui-type="text">来源</th><th data-ui-column="column-2" data-ui-type="text">接口</th><th data-ui-column="column-3" data-ui-type="text">错误</th><th data-ui-column="column-4" data-ui-type="text">时间</th><th data-ui-column="column-5" data-ui-type="text">响应哈希</th></tr></thead><tbody id="dc-provider-diagnostics"></tbody></table></div></details>
+    <details class="panel dc-foldout" id="dc-versions-section"><summary><span>版本与存储</span><span class="dc-count-label">维护信息</span></summary><dl class="dc-summary" id="dc-version-summary"></dl><div class="table-wrap" tabindex="0"><table data-ui-key="dc-versions" data-ui-table="数据中心"><thead><tr><th data-ui-column="column-0" data-ui-type="text" data-ui-essential="true">版本</th><th data-ui-column="column-1" data-ui-type="text" data-ui-status="true">状态</th><th data-ui-column="column-2" data-ui-type="date">发布时间</th></tr></thead><tbody id="dc-versions"></tbody></table></div></details></section>
     <p class="subline">“结构通过”只说明文件与必要字段可读，不代表独立行情事实核验。</p>
   </div>
 </main>
-<script src="navigation.js?v=20261118-industry1"></script><script src="data-center.js?v=20261117-online-stability1"></script>
-</body></html>
+<script src="navigation.js?v=20261129-research-nav"></script><script src="data-center.js?v=20261122-component-fixes1"></script><script src="sw2021-review.js?v=20261122-wind-policy1"></script>
+<script src="workbench-ui.js?v=20261126-reading2" defer></script>
+<script src="ui-interactions.js?v=20261126-1" defer></script></body></html>

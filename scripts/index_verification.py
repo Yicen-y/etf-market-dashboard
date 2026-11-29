@@ -5,6 +5,8 @@ Reference observations never update index_prices or published JSON snapshots.
 """
 from __future__ import annotations
 
+from .evidence_paths import evidence_path, relative_evidence_path, evidence_matches
+
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -246,7 +248,7 @@ def capture_mainland_calendar(data_root=DATA_ROOT):
         path.write_bytes(raw)
     dates = sorted({d.strftime("%Y%m%d") for d in frame["trade_date"].dropna()})
     result = {"source":"AkShare/Sina exchange calendar","fetched_at":datetime.now(timezone.utc).isoformat(),
-              "raw_sha256":digest,"raw_path":str(path),"covered_through":dates[-1],"dates":dates}
+              "raw_sha256":digest,"raw_path":relative_evidence_path(data_root, path),"covered_through":dates[-1],"dates":dates}
     output=data_root / "verification" / "mainland_calendar.json"
     output.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8")
     return result
@@ -454,7 +456,7 @@ def verify(database, data_root, codes, mode, limit=None, batch_size=250,
                                                 if expected["publisher"]=="CSI" else
                                                 {"indexCode":code,"startDate":datetime.strptime(start,"%Y%m%d").strftime("%Y-%m-%d"),
                                                  "endDate":datetime.strptime(end,"%Y%m%d").strftime("%Y-%m-%d"),"frequency":"day"})}),
-                                observed_at,raw_hash,str(raw_path) if raw_path else None,
+                                observed_at,raw_hash,relative_evidence_path(data_root, raw_path) if raw_path else None,
                                 json.dumps({"expected":expected,"observed":observed,"error":error}),
                                 min((r["tradeDate"] for r in reference),default=None),max((r["tradeDate"] for r in reference),default=None),status))
                     db.execute("DELETE FROM index_reference_observations WHERE batch_id=?",(batch_id,))
@@ -486,7 +488,7 @@ def reassess_saved(database=DATABASE_PATH, data_root=DATA_ROOT):
         migrate(db)
         batches = [dict(r) for r in db.execute("SELECT * FROM index_reference_batches WHERE status='FETCHED' AND raw_path IS NOT NULL")]
         for batch in batches:
-            path = Path(batch["raw_path"])
+            path = evidence_path(data_root, batch["raw_path"])
             if not path.is_file():
                 continue
             raw = path.read_bytes()
@@ -604,7 +606,7 @@ def collect_cni_route_approvals(database, data_root, code, start, end, *, fetche
                 AND b.status='FETCHED' ORDER BY b.fetched_at DESC LIMIT 1""", (code, day)).fetchone()
             if not official or not official[1] or not official[2]:
                 continue
-            official_path = Path(official[2])
+            official_path = evidence_path(data_root, official[2])
             if not official_path.is_file() or hashlib.sha256(official_path.read_bytes()).hexdigest() != official[1]:
                 continue
             observed = json.loads(official[4]).get("observed", {})
@@ -623,7 +625,7 @@ def collect_cni_route_approvals(database, data_root, code, start, end, *, fetche
                 akshare_sha256=excluded.akshare_sha256,akshare_path=excluded.akshare_path,
                 official_close=excluded.official_close,akshare_close=excluded.akshare_close,
                 checked_at=excluded.checked_at,approval_basis=excluded.approval_basis""",
-                (code,day,official[0],official[1],digest,str(archive),float(official_value),float(value),
+                (code,day,official[0],official[1],digest,relative_evidence_path(data_root, archive),float(official_value),float(value),
                  datetime.now(timezone.utc).isoformat(),basis))
             approved.append(day)
         db.commit()
@@ -642,10 +644,10 @@ def _cni_route_approved(db, code, day, official_batch_id, official_sha, official
     if not row or row[0] != official_sha or row[5] not in (
             "USER_APPROVED_SAME_UPSTREAM_NUMERIC_MATCH", "USER_APPROVED_CHANNEL_POINT_DELTA_LT_0_05"):
         return False
-    path = Path(row[2])
+    data_root = Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
     recorded_official, recorded_akshare = Decimal(str(row[3])), Decimal(str(row[4]))
     delta = abs(recorded_official-recorded_akshare)
-    return (path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == row[1]
+    return (evidence_matches(data_root, row[2], row[1])
             and recorded_official == Decimal(str(official_close))
             and (delta == 0 if row[5] == "USER_APPROVED_SAME_UPSTREAM_NUMERIC_MATCH"
                  else Decimal("0") < delta < USER_CHANNEL_POINT_TOLERANCE))
@@ -691,8 +693,7 @@ def _alternate_channel_evidence(database, db, code, day, value, row):
     path, digest = row.get("candidate_raw_path"), row.get("candidate_raw_sha256")
     if not path or not digest:
         return False
-    archive = Path(path)
-    return archive.is_file() and not archive.is_symlink() and hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+    return evidence_matches(Path(database).parent, path, digest)
 
 
 def gate_index_candidates(database, candidates):
@@ -722,8 +723,7 @@ def gate_index_candidates(database, candidates):
             if identity != "MATCH" and not (identity == "IDENTITY_UNCONFIRMED" and
                     _cni_route_approved(db,code,day,refs[7],refs[2],refs[0],observed)):
                 failures.append((code,day,"IDENTITY_UNCONFIRMED"));continue
-            path = Path(refs[3]) if refs[3] else None
-            if not path or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=refs[2]:
+            if not refs[3] or not evidence_matches(Path(database).parent, refs[3], refs[2]):
                 failures.append((code,day,"REFERENCE_EVIDENCE_MISSING"));continue
             tolerance = Decimal("0.00005") if code in CNI_IDENTITY else Decimal("0.005")
             value = Decimal(str(row["closeValue"]))

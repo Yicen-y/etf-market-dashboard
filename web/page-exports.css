@@ -1,0 +1,11 @@
+.report-export-menu{position:relative;flex:none;margin-left:auto;font-size:13px}
+.report-export-menu>summary{cursor:pointer;white-space:nowrap;list-style:none;min-height:38px;padding:8px 12px;display:flex;align-items:center}
+.report-export-menu>summary::-webkit-details-marker{display:none}
+.report-export-options{position:absolute;right:0;top:calc(100% + 8px);width:min(310px,calc(100vw - 24px));padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface,#fff);color:var(--text-primary);box-shadow:0 10px 28px #10213f22;z-index:180}
+.report-export-options>p{font-size:12px;line-height:1.6;margin:0 0 10px;color:var(--text-secondary);overflow-wrap:anywhere}
+.report-export-options>button{display:block;width:100%;min-height:44px;padding:10px 12px;text-align:left;border:0;border-radius:8px;background:transparent;color:var(--text-primary);font:inherit;cursor:pointer}
+.report-export-options>button:hover{background:var(--primary-bg)}
+.report-export-options>button:disabled{cursor:wait;opacity:.6}
+.report-export-menu :is(summary,button):focus-visible{outline:3px solid #83aaff;outline-offset:2px}
+.report-export-options #report-export-status{margin:10px 0 0}
+@media print{.report-export-menu{display:none}}

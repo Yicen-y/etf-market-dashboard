@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 import server
 from scripts.industry_rotation import catalog, prism
+from scripts.storage import init_reliability_schema
 
 
 def database(tmp_path: Path) -> Path:
@@ -55,7 +56,9 @@ def test_dividend_prism_starts_with_wind_history_even_when_dividend_is_older(tmp
 
 
 def test_api_exposes_industry_prism_and_rejects_unknown_code(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "DATABASE_PATH", database(tmp_path))
+    path = database(tmp_path)
+    init_reliability_schema(path)
+    monkeypatch.setattr(server, "DATABASE_PATH", path)
     client = TestClient(server.app)
     assert client.get("/api/industry-rotation/catalog").json()["industries"][0]["code"] == "H20596"
     assert client.get("/api/industry-rotation/prism?code=H20596").status_code == 200

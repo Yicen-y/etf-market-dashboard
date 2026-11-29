@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <script src="ui-bootstrap.js?v=20261129-style-prism"></script>
+  <title>纳指100 ETF 溢价率 · A股 ETF 投资分析平台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="theme.css?v=20261122-component-fixes1"><link rel="stylesheet" href="ui-components.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="workbench-ui.css?v=20261122-3">
+  <link rel="stylesheet" href="dashboard-shell.css?v=20261126-1"><link rel="stylesheet" href="ui-cohesion.css?v=20261126-reading2">
+  <link rel="stylesheet" href="nasdaq-premium.css?v=20261128-skill1">
+<link rel="stylesheet" href="page-exports.css?v=20261128-export1"><script src="report-capture.js?v=20261128-export1" defer></script><script src="page-exports.js?v=20261128-export1" defer></script>
+</head>
+<body>
+  <main class="dashboard-layout shell app-layout">
+    <aside data-dashboard-navigation data-active-section="nasdaq-premium"></aside>
+    <div class="dashboard-content content-column">
+      <header class="page-hero hero bento-hero"><div class="page-heading">
+        <p class="eyebrow">Wind · 价格 / IOPV</p><h1>纳指100 ETF 溢价率</h1>
+        <p class="subline">纳指100 · 标普500 · 纳指科技 · 纳指生物 ｜ 18只境内QDII ETF溢价率与近五年月频分位</p>
+      </div><button class="ui-button ui-button--primary" id="btnRefresh" type="button" title="读取技能已生成的最新计算快照">重新载入快照</button></header>
+      <div id="premium-dashboard">
+        <div class="status"><span>行情日 <b id="mTrade">—</b></span><span>取数时间（北京时间）<b id="mFetch">—</b></span><label class="chk"><input type="checkbox" id="autoRefresh">30s读取快照</label></div>
+        <p id="snapshotStatus" class="snapshot-status" role="status" aria-live="polite">正在读取技能计算快照…</p>
+        <div id="snapshotNote" class="snapshot-note" role="note" hidden></div>
+        <div id="snapshotContent" hidden>
+
+  <section class="panel">
+    <div class="panel-hd">
+      <h2>实时溢价率明细</h2>
+      <span class="hint">分位 = 当前溢价率在自身近五年月频样本中的位置，越高代表当前越贵、回撤风险越大</span>
+    </div>
+    <div class="table-scroll"><table id="tbl"><thead><tr>
+      <th>基金</th><th>交易价格</th><th>盘中净值(IOPV)</th><th><span class="hd">最新规模(亿)</span><span class="hm">规模(亿)</span></th><th>当日涨跌幅</th><th>溢价率</th>
+      <th><span class="hd">溢价率五年分位<i class="th-note">越高风险越大</i></span><span class="hm">分位</span></th><th>成交额(亿)</th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <div class="grid4" id="sectorCards"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-hd">
+      <h2>近五年平均溢价率走势</h2>
+      <div class="tabs" id="chartTabs"></div>
+    </div>
+    <div class="chart-box"><svg role="img" aria-label="近五年同类ETF平均溢价率走势" id="chart" viewBox="0 0 1160 430" preserveAspectRatio="xMidYMid meet"></svg></div>
+    <div class="legend">
+      <span><i style="border-color:#1D2125"></i>同类 ETF 等权平均</span>
+      <span><i style="border-color:#B3261E;border-top-style:dashed"></i>80 分位</span>
+      <span><i style="border-color:#9CA3AF;border-top-style:dashed"></i>50 分位（中位）</span>
+      <span><i style="border-color:#1A7F37;border-top-style:dashed"></i>20 分位</span>
+    </div>
+  </section>
+
+  <footer>
+    <b>口径说明</b><br>
+    1. 实时溢价率 = 交易价格 ÷ 盘中净值（IOPV）− 1；盘中净值为基金公司盘中实时估算净值。停牌、集合竞价或个别代码快照滞后时会有偏差。<br>
+    2. 历史溢价率 = 收盘价 ÷ 当日单位净值 − 1（Wind「升贴水率」口径），与实时口径差约 0.1~0.3pp，同向可比。<br>
+    3. 分位 = 当前值在近五年月度样本中的百分位；样本仅含该基金已上市期间，因此新基金样本更短。<br>
+    4. 若基金发生份额折算 / 拆分，折算日溢价率会失真，已按 ±50% 外剔除。<br>
+    5. 数据来源 Wind。QDII ETF 溢价率主要由外汇额度与场内供需驱动，高溢价意味着买入成本高于净值，赎回套利受限。<br>
+    <span id="historyNotes"></span><br>
+    <span id="footMeta"></span>
+  </footer>
+</div>
+      </div>
+    </div>
+  </main>
+  <script src="navigation.js?v=20261129-research-nav"></script>
+  <script src="nasdaq-premium.js?v=20261128-skill1"></script>
+  <script src="workbench-ui.js?v=20261126-reading2" defer></script>
+  <script src="ui-interactions.js?v=20261126-1" defer></script>
+</body>
+</html>

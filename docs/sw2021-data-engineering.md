@@ -46,7 +46,9 @@ Wind 核验使用 Codex 已配置的 MCP 服务：先由 `index_data.get_index_b
 
 数据库沿用现有 SQLite 文件以及 `raw_observations`、`quality_issues`，新增 `sw2021_*` 元数据、日线、采集批次、Wind 快照批次、逐日核验与修订表。现有 `index_prices` 是已发布策略所用的收盘点位表，不能承载 OHLC 和待核验状态；本模块不写入它，也不修改现有指数的放行规则。AKShare 返回的 DataFrame 序列化快照保存在数据目录的 `raw/market/`（AKShare 接口未暴露底层 HTTP 原始字节），Wind MCP 原始信封保存在 `verification/sw2021/wind/`；批次表保存路径与 SHA-256。源值修订保存在 `sw2021_daily_revisions` 或 `sw2021_wind_revisions`，旧快照不删除。
 
-采集批次 `COMPLETED/PARTIAL/FAILED`、本地日线 `QC_PASSED/REVIEW/FAILED`、跨源结果 `VERIFIED/CONFLICT/AK_MISSING/HISTORICAL_BACKFILL_ONLY/WIND_MISSING/QC_BLOCKED/STALE` 分开记录。`sw2021_approved_daily` 只给出本地 QC 通过、Wind 点位相对误差不超过 `0.0001`，且核验仍对应当前 AKShare 批次的日期。新数据、冲突、修订后待补验、异常跳变以及缺口不会由该视图放行。阈值是工程值，不代表编制机构标准。未来策略应只读该视图并自行处理历史分类可用性。
+采集批次 `COMPLETED/PARTIAL/FAILED`、本地日线 `QC_PASSED/REVIEW/FAILED`、跨源结果 `VERIFIED/CONFLICT/AK_MISSING/HISTORICAL_BACKFILL_ONLY/WIND_MISSING/QC_BLOCKED/WIND_QC_BLOCKED/STALE` 分开记录。`sw2021_complete_daily` 在同一日期优先选 AKShare；仅当 AKShare 缺行且 Wind OHLC 通过本地 QC 时使用 Wind，`release_status` 明确为 `WIND_ONLY`。Wind 原始成交量单位未由 MCP 响应注明，成交额返回元数据为元，合并视图的 `volume_amount_unit` 提示两源量额不可直接混用。2021版切换前的记录由 `classification_status` 标出，其中三个新行业的早期 Wind 点位标为 `RETROSPECTIVE_ONLY`。后续 AKShare 若补到同日记录，合并视图自动改用 AKShare，并须重新执行跨源核验。
+
+严格准入视图 `sw2021_approved_daily` 只给出本地 QC 通过、Wind 收盘点位相对误差不超过 `0.0001`，且核验仍对应当前 AKShare 批次的日期。Wind 单源补值不伪装为双源 `VERIFIED`；冲突、修订后待补验、异常跳变均不由严格视图放行。阈值是工程值，不代表编制机构标准。未来策略如需使用 Wind 单源历史，应显式选择合并视图和 `release_status`，并自行处理分类历史可用性。
 
 ## 分类历史
 
@@ -73,8 +75,8 @@ python -m scripts.sw2021 verify --code 801050
 python -m scripts.sw2021 report --output data/verification/sw2021/acceptance
 ```
 
-`import-wind` 支持重试同一快照；失败信封记录为失败批次，成功快照的内容哈希确定批次号。对其他行业分别使用经 Wind 档案核实的代码与原始 JSON。中断后检查 `sw2021_wind_batches` 与 `sw2021_verification`，只补未完成范围，再运行 `verify`；核验是幂等 upsert。不能把短区间抽样写成全历史核验。
+`import-wind` 支持重试同一快照；失败信封记录为失败批次，成功快照的内容哈希确定批次号，Wind OHLC 及原始量额落入 `sw2021_wind_daily`，缺口通过视图即时补齐。对其他行业分别使用经 Wind 档案核实的代码与原始 JSON。中断后检查 `sw2021_wind_batches` 与 `sw2021_verification`，只补未完成范围，再运行 `verify` 和 `report`；导入与核验均可重复执行。不能把短区间抽样写成全历史核验。
 
 ## 2026-11-19 首次验收
 
-正式库在采集前已进行一致性备份。AKShare 31 行业共 56,519 条，所有有效行本地 QC 通过，源站末日均为 2026-11-09；再次运行增量采集无新增、无修订。Wind 31 行业共 59,241 条，覆盖至 2026-11-19。双方共同的 56,519 个交易日点位全部一致，最大绝对和相对误差均为 0，超限记录 0。A 股交易日历对照的 AKShare 缺口为 2,722 个行业交易日，其中 2,145 条是三项新行业在 2021-12-13 前仅有 Wind 回溯点位，其余 577 条为其他历史缺行与近期滞后。故数据库写入和已入库行本地 QC 为 `PASS`，全区间覆盖与 Wind 整体核验为 `PARTIAL`，不满足整批无缺口准入。逐行业明细与异常原始值在本地 `data/verification/sw2021/acceptance-20261119-final.*`，该目录被 Git 忽略，不应推送 Wind 原始数据或数据库文件。
+正式库在采集前及 Wind 补值前均进行了 SQLite 一致性备份。AKShare 31 行业共 56,519 条，所有有效行本地 QC 通过，源站末日均为 2026-11-09；再次运行增量采集无新增、无修订。Wind 31 行业共 59,241 条，覆盖至 2026-11-19，Wind OHLC 本地 QC 全部通过。双方共同的 56,519 个交易日点位全部一致，最大绝对和相对误差均为 0，超限记录 0。AKShare 缺口 2,722 个行业交易日已全部由 Wind 补齐；其中 2,145 条为三个新行业在 2021-12-13 前的回溯点位，577 条为其他历史缺行与近期滞后。`sw2021_complete_daily` 覆盖 59,241 条，剩余日期缺口为 0；其中 2,722 条仍是 `WIND_ONLY` 单源记录，整批独立核验状态为 `PARTIAL`。逐行业明细与单源记录在本地 `data/verification/sw2021/acceptance-20261119-wind-filled.*`，该目录被 Git 忽略，不应推送 Wind 原始数据或数据库文件。

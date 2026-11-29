@@ -2,17 +2,24 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1"><script src="ui-bootstrap.js?v=20261129-style-prism"></script><script src="reading-ui.js?v=20261126-reading2"></script>
   <title>A股ETF看板</title>
-  <link rel="stylesheet" href="theme.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="ui-components.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="styles.css?v=20261115-etf-index-split1">
+  <link rel="stylesheet" href="theme.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="ui-components.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="styles.css?v=20261125-etf-common1">
   <script>
     window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, svg: { fontCache: "global" } };
   </script>
   <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
   <script src="echarts.min.js"></script>
-  <script src="chart-theme.js?v=20261101"></script>
+  <script src="chart-theme.js?v=20261126-clear1"></script>
+  <link rel="stylesheet" href="workbench-ui.css?v=20261122-3">
+  <link rel="stylesheet" href="prism-workbench.css?v=20261122-2">
+<link rel="stylesheet" href="dashboard-shell.css?v=20261126-1">
+<link rel="stylesheet" href="prism-workspace.css?v=20261126-ma3">
+<link rel="stylesheet" href="etf-header.css?v=20261126-2">
+<link rel="stylesheet" href="ui-cohesion.css?v=20261129-guide-emphasis">
+<link rel="stylesheet" href="page-exports.css?v=20261128-export1"><script src="report-capture.js?v=20261128-export1" defer></script><script src="page-exports.js?v=20261128-export1" defer></script>
 </head>
 <body>
   <main class="dashboard-layout shell app-layout">
@@ -37,8 +44,18 @@
 
     <section id="message" class="message" role="status" aria-live="polite" data-state="loading">正在读取看板数据…</section>
     <div id="data-status" class="data-status" role="status" aria-live="polite">正在核对数据状态…</div>
+    <section id="dashboard-view-placeholder" class="ui-view-placeholder" role="status" aria-live="polite">
+      <p data-ui-loading-label>正在读取所选看板数据…</p>
+      <button id="dashboard-view-retry" class="ui-button" type="button" hidden>重新读取</button>
+      <div class="ui-skeleton-card" aria-hidden="true"><span></span><span></span></div>
+      <div class="ui-skeleton-card" aria-hidden="true"><span></span><span></span></div>
+      <div class="ui-skeleton-card" aria-hidden="true"><span></span><span></span></div>
+    </section>
     <section id="etf-metrics" class="metric-group" aria-labelledby="etf-metrics-title">
       <div class="metric-group-heading"><h2 id="etf-metrics-title">ETF 价格收益</h2><p id="etf-metrics-context">正在读取 ETF 收盘价…</p></div>
+      <div class="etf-comparison-controls"><label for="etf-comparison-mode">对比区间</label><select id="etf-comparison-mode"><option value="common">共同可比区间</option><option value="individual">各 ETF 自身历史</option></select></div>
+      <details id="etf-coverage-details" class="etf-coverage-details"><summary>各 ETF 历史覆盖与计算区间</summary><ul id="etf-coverage"></ul></details>
+      <p id="etf-comparison-note" class="chart-unit-note" role="status"></p>
       <div id="kpis" class="kpis bento-grid"></div>
     </section>
 
@@ -97,8 +114,11 @@
       <div id="strategy-guide-content" class="guide-content"></div>
     </div>
   </section>
-  <script src="navigation.js?v=20261118-industry1"></script>
-  <script src="app.js?v=20261118-manual-refresh1"></script>
-</body>
+  <script src="navigation.js?v=20261129-research-nav"></script>
+  <script src="app.js?v=20261129-guide-emphasis"></script>
+  <script src="prism-workspace.js?v=20261128-rsi50"></script>
+  <script src="prism-research.js?v=20261129-style-prism"></script>
+<script src="workbench-ui.js?v=20261126-reading2" defer></script>
+<script src="ui-interactions.js?v=20261126-1" defer></script></body>
 </html>
 

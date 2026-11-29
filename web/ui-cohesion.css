@@ -1,0 +1,511 @@
+/*
+ * Final shared UI layer. Loaded after page styles and gated by ui-bootstrap.js.
+ * Page controllers still own visibility, chart options, grids and module order.
+ */
+html[data-ui-cohesion],
+html[data-ui-cohesion] body {
+  color-scheme: light;
+  --ui-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --bg: #f4f6f9;
+  --background: #f4f6f9;
+  --surface: #fff;
+  --surface-raised: #fff;
+  --surface-soft: #f8fafc;
+  --text-primary: #0f172a;
+  --text-secondary: #526176;
+  --border: #e2e7ef;
+  --primary: #2563eb;
+  --primary-strong: #1d4ed8;
+  --primary-bg: #eff6ff;
+  --positive: #c9362b;
+  --negative: #16834a;
+  --warning: #805600;
+  --error: #b42318;
+  --ink: var(--text-primary);
+  --muted: var(--text-secondary);
+  --line: var(--border);
+  --blue: var(--primary);
+  --green: var(--negative);
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --ui-radius: 8px;
+  --ui-radius-sm: 4px;
+  --ui-font-caption: 12px;
+  --ui-font-label: 13px;
+  --ui-font-control: 14px;
+  --ui-focus: var(--primary);
+  --ui-control-border: #cbd5e1;
+  --ui-hover: #f1f5f9;
+  --ui-selected: var(--primary-bg);
+  --ui-success-text: #166534;
+  --ui-success-bg: #edf8f0;
+  --ui-warning-text: #805600;
+  --ui-warning-bg: #fff8e8;
+  --ui-error-bg: #fff1f0;
+  --ui-space: 4px;
+  --page-padding: 24px;
+  --layout-gap: 20px;
+  --card-gap: 16px;
+  --card-padding: 20px;
+  --control-height: 36px;
+  --shadow-card: 0 1px 3px rgb(15 23 42 / 4%);
+  --shadow-raised: 0 8px 24px rgb(15 23 42 / 12%);
+  --ui-feedback-duration: 120ms;
+  --ui-menu-duration: 180ms;
+  --ui-dialog-duration: 220ms;
+}
+
+/* Navigation measures wrapped headers and replaces this initial fallback inline. */
+html[data-ui-cohesion] { --app-header-height: 56px; background: var(--bg); }
+html[data-ui-cohesion] body {
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--ui-font-family);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+html[data-ui-cohesion] body.dashboard-shell {
+  --sidebar-width: 248px;
+  --shell-sidebar-width: 248px;
+  --shell-rail-width: 60px;
+}
+html[data-ui-cohesion] body.dashboard-shell.sidebar-collapsed { --shell-sidebar-width: 60px; }
+html[data-ui-cohesion][data-ui-sidebar-collapsed="true"] body.dashboard-shell { --shell-sidebar-width: 60px; }
+
+/* Replace explicit page font shorthands without touching MathJax or chart SVGs. */
+html[data-ui-cohesion] body.dashboard-shell :where(h1, h2, h3, h4, p, a, label, button, input, select, textarea, summary, table, th, td, dt, dd, strong, b, small, time, output, span) {
+  font-family: var(--ui-font-family);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+html[data-ui-cohesion] body.dashboard-shell .pw-observation > div:last-child strong { font-family: var(--ui-font-family); }
+html[data-ui-cohesion] body.dashboard-shell ::selection { background: #dbeafe; color: var(--text-primary); }
+html[data-ui-cohesion] body.dashboard-shell a { text-underline-offset: 3px; }
+html[data-ui-cohesion] body.dashboard-shell :is(input, select, textarea) { caret-color: var(--primary); }
+html[data-ui-cohesion] body.dashboard-shell :is(.dashboard-nav-content, .table-wrap, .ui-floating-surface, .pw-picker-list) {
+  scrollbar-width: thin;
+  scrollbar-color: #b8c4d3 transparent;
+}
+
+/* Shell dimensions apply equally to reference pages and research workspaces. */
+html[data-ui-cohesion] body.dashboard-shell .sidebar-brand { height: 56px; padding-block: 8px; }
+html[data-ui-cohesion] body.dashboard-shell .sidebar-brand strong { font-size: 15px; }
+html[data-ui-cohesion] body.dashboard-shell .sidebar-kicker { font-size: 12px; letter-spacing: .02em; }
+html[data-ui-cohesion] body.dashboard-shell .sidebar-group-label { color: var(--text-secondary); font-size: 12px; }
+html[data-ui-cohesion] body.dashboard-shell .dashboard-content { padding: 20px 24px 36px; }
+html[data-ui-cohesion] body.dashboard-shell .app-topbar,
+html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar {
+  height: auto;
+  min-height: 56px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 20px;
+  background: var(--surface);
+  color: var(--text-primary);
+  border-bottom-color: var(--border);
+}
+html[data-ui-cohesion] body.dashboard-shell .shell-page-header {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+html[data-ui-cohesion] body.dashboard-shell .app-topbar h1,
+html[data-ui-cohesion] body.dashboard-shell .app-topbar #page-title,
+html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar h1 {
+  font-family: var(--ui-font-family);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--text-primary);
+}
+html[data-ui-cohesion] body.dashboard-shell .app-topbar :is(button, input, select, summary, .ui-button),
+html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar :is(button, input, select, summary, a),
+html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar.anchor-bar-tight :is(button, input, select, summary, a) {
+  min-height: 34px;
+  border-radius: var(--radius-control);
+  font-family: var(--ui-font-family);
+  font-size: var(--ui-font-control);
+  line-height: 1.4;
+}
+html[data-ui-cohesion] body.dashboard-shell .app-topbar label,
+html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar.anchor-bar-tight label { font-size: var(--ui-font-label); }
+html[data-ui-cohesion] body.dashboard-shell .app-topbar #single-picker-label { font-size: 0; }
+html[data-ui-cohesion] body.dashboard-shell .app-topbar :is(.dc-live-status, #dc-message) { font-size: var(--ui-font-caption); }
+html[data-ui-cohesion] body.dashboard-shell .app-topbar .pw-stepper button:first-child { border-radius: 8px 0 0 8px; }
+html[data-ui-cohesion] body.dashboard-shell .app-topbar .pw-stepper button:last-child { border-radius: 0 8px 8px 0; }
+html[data-ui-cohesion] body.dashboard-shell :is(.shell-page-context, .shell-page-context p) { font-size: 12px; color: var(--text-secondary); }
+
+/* Existing outer surfaces only. Row panels inside composite charts stay flat. */
+html[data-ui-cohesion] body.dashboard-shell :is(.ui-card, .ui-panel, .kpi, .summary-card, .reference-card, .pw-card, .dc-card, .dividend-results, .dividend-table, .dividend-detail, .dividend-card) {
+  border-color: var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+html[data-ui-cohesion] body.dashboard-shell:not(.briefing-mode) .panel:not(:where(.pw-chart-row, .research-chart-row, .strength-primary-charts .panel, .rs-board [role="tabpanel"], .pw-cumulative .panel)) {
+  border-radius: var(--radius-card);
+  border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference :is(#suite-readings, .anchor-chart-card, .suite-details),
+html[data-ui-cohesion] body.dashboard-shell.rs-lab .strength-summary {
+  border-radius: var(--radius-card);
+  border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+html[data-ui-cohesion] body.dashboard-shell .pw-charts .pw-charts-toolbar { border-radius: 12px 12px 0 0; }
+html[data-ui-cohesion] body.dashboard-shell .pw-charts .pw-chart-row:last-child { border-radius: 0 0 12px 12px; }
+html[data-ui-cohesion] body.dashboard-shell .kpi { transition: none; }
+html[data-ui-cohesion] body.dashboard-shell .kpi:hover { transform: none; box-shadow: var(--shadow-card); }
+html[data-ui-cohesion] body.dashboard-shell .kpi::before { background: var(--primary); }
+html[data-ui-cohesion] body.dashboard-shell .kpis { gap: 16px; }
+html[data-ui-cohesion] body.dashboard-shell .metric-group { margin-bottom: 16px; }
+
+/* Control geometry excludes the cells of data atlases and table sort affordances. */
+html[data-ui-cohesion] body.dashboard-shell .dashboard-content :is(button, input, select, textarea, summary):not(:where(table button, #atlas-area button, .ui-sort, input[type="range"], input[type="checkbox"], input[type="radio"])),
+html[data-ui-cohesion] body.dashboard-shell #suite-content :is(button, input, select, summary):not(:where(table button, #atlas-area button, input[type="range"], input[type="checkbox"], input[type="radio"])) {
+  border-radius: var(--radius-control);
+  font-family: var(--ui-font-family);
+  font-size: var(--ui-font-control);
+}
+html[data-ui-cohesion] body.dashboard-shell :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: var(--primary); }
+html[data-ui-cohesion] body.dashboard-shell :is(.ui-input, .ui-select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), select, textarea) { border-color: var(--ui-control-border); }
+html[data-ui-cohesion] body.dashboard-shell :is(.panel-heading h2, .metric-group-heading h2, .dc-section-heading h2) { font-size: 16px; line-height: 1.5; }
+html[data-ui-cohesion] body.dashboard-shell :is(.hint, .chart-unit-note, .data-status, .data-summary, .ui-table-count, .ui-field-note, .suite-footnote, .flow-footnote, .overview-footnote, .research-subtitle, .industry-basis, .pw-hero-meta, .pw-chart-meta, .pw-reading-unit, .pw-click-hint, .pw-picker-heading, .pw-picker-foot, .pw-chart-unit, .flow-summary-hint, .flow-missing-note, .rs-context) {
+  font-size: var(--ui-font-caption);
+  color: var(--text-secondary);
+}
+html[data-ui-cohesion] body.dashboard-shell .panel-heading p,
+html[data-ui-cohesion] body.dashboard-shell .dc-attention-item small,
+html[data-ui-cohesion] body.dashboard-shell :is(.app-topbar-description, .overview-event-date, .overview-event-detail, .overview-inline-meta, .overview-industry-note, .overview-flow-meta),
+html[data-ui-cohesion] body.dashboard-shell .overview-progress-scroll :is(small, details p),
+html[data-ui-cohesion] body.dashboard-shell :is(.dividend-watch-table, .dividend-card) small,
+html[data-ui-cohesion] body.dashboard-shell .pw-cumulative-readings > span:not(.pw-badge),
+html[data-ui-cohesion] body.dashboard-shell .pw-picker-option small,
+html[data-ui-cohesion] body.dashboard-shell .anchor-summary-date { font-size: var(--ui-font-caption); }
+html[data-ui-cohesion] body.dashboard-shell .dashboard-content label,
+html[data-ui-cohesion] body.dashboard-shell .ui-enhanced-table th,
+html[data-ui-cohesion] body.dashboard-shell :is(.pw-kpi-label, .pw-badge, .pw-benchmark, .pw-slider, .pw-slider-date, .prism-time-state, .pw-date-controls, .flow-badge, .dc-status),
+html[data-ui-cohesion] body.dashboard-shell .dashboard-content :is(#prism-snapshot, #industry-snapshot) h3,
+html[data-ui-cohesion] body.dashboard-shell .pw-snapshot :is(.research-reading, .industry-research-reading, strong),
+html[data-ui-cohesion] body.dashboard-shell .strength-summary span,
+html[data-ui-cohesion] body.dashboard-shell #strength-components span::before,
+html[data-ui-cohesion] body.dashboard-shell .flow-detail-metrics span,
+html[data-ui-cohesion] body.dashboard-shell .flow-scrubber output,
+html[data-ui-cohesion] body.dashboard-shell .overview-strategy-metrics > div > span,
+html[data-ui-cohesion] body.dashboard-shell :is(.overview-quality, .overview-strategy-date, #fund-flow-status),
+html[data-ui-cohesion] body.dashboard-shell .flow-offsets p { font-size: var(--ui-font-label); }
+html[data-ui-cohesion] body.dashboard-shell .flow-member small,
+html[data-ui-cohesion] body.dashboard-shell .flow-key small { font-size: var(--ui-font-caption); }
+html[data-ui-cohesion] body.dashboard-shell :is(.guide-content, .guide-content p, .guide-content li, .ui-help-dialog p) { font-size: 14px; }
+html[data-ui-cohesion] body.dashboard-shell .pw-chart-meta.pw-average-reading { color: var(--primary); }
+
+/* Keep the reading hierarchy when page-specific rules use IDs or tight toolbars. */
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference :is(#status, #suite-date-note, #anchor-observation-date, .anchor-position-badge, .anchor-algo-badge, .anchor-position-summary, .anchor-position-summary strong, th),
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference .suite-reading-metrics > span > span,
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference .anchor-reading-value > span {
+  font-size: var(--ui-font-label);
+}
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference :is(#suite-range-note, .anchor-panel-help, .anchor-panel-feedback, .anchor-comparison-heading p) {
+  font-size: var(--ui-font-caption);
+}
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference #suite-content :is(.suite-rangebar button, .suite-modes button, .anchor-quick-periods button, .anchor-text-button, .anchor-index-link, .anchor-parameter-panel form input[type="number"], .anchor-parameter-panel select) {
+  font-size: var(--ui-font-control);
+}
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference .suite-rangebar > div,
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference .anchor-quick-periods { flex-wrap: wrap; }
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference #suite-content .anchor-quick-periods button { height: auto; min-height: 28px; }
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference .anchor-source-strip { overflow-wrap: anywhere; }
+html[data-ui-cohesion] body.dashboard-shell.anchor-reference #suite-date-note { white-space: normal; }
+
+/* The headline, research controls and headline figures define the first reading. */
+html[data-ui-cohesion] body.dashboard-shell.briefing-mode .briefing-headline { padding-block: 24px; }
+html[data-ui-cohesion] body.dashboard-shell.briefing-mode .briefing-headline h1 { font-size: clamp(36px, 3.3vw, 44px); }
+html[data-ui-cohesion] body.dashboard-shell.flow-daily .flow-report #summary {
+  align-self: start;
+  min-height: 0;
+  gap: 8px;
+}
+html[data-ui-cohesion] body.dashboard-shell .flow-summary-heading p { font-size: var(--ui-font-label); }
+html[data-ui-cohesion] body.dashboard-shell .flow-amount { margin-block: 0; }
+html[data-ui-cohesion] body.dashboard-shell .flow-offsets { margin-top: 0; padding-top: 8px; }
+html[data-ui-cohesion] body.dashboard-shell .pw-hero > .pw-date-controls {
+  margin: 0;
+  padding: 8px 20px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+html[data-ui-cohesion] body.dashboard-shell .pw-details { padding: 8px 20px; }
+html[data-ui-cohesion] body.dashboard-shell .pw-details .pw-snapshot h3 { overflow: visible; white-space: normal; }
+html[data-ui-cohesion] body.dashboard-shell .pw-date-controls label { font-size: var(--ui-font-label); }
+html[data-ui-cohesion] body.dashboard-shell .pw-date-controls input { width: 146px; }
+html[data-ui-cohesion] body.dashboard-shell .pw-date-controls :is(input, button) { flex: none; }
+html[data-ui-cohesion] body.dashboard-shell :is(.pw-badge, .flow-badge, .dc-status) { max-width: 100%; white-space: normal; }
+
+html[data-ui-cohesion] body.dashboard-shell.flow-daily .dashboard-content .flow-member { padding-block: 4px; min-height: 44px; }
+html[data-ui-cohesion] body.dashboard-shell .pw-cumulative-readings { flex-wrap: wrap; }
+html[data-ui-cohesion] body.dashboard-shell .pw-cumulative-base { color: var(--text-secondary); font-size: var(--ui-font-label); }
+html[data-ui-cohesion] body.dashboard-shell .premium-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+html[data-ui-cohesion] body.dashboard-shell .premium-warning > .reading-details { margin: 0; }
+html[data-ui-cohesion] body.dashboard-shell .premium-warning > .reading-details[open] { flex-basis: 100%; }
+
+/* Native disclosures use the same control treatment as pagination and menus. */
+html[data-ui-cohesion] body.dashboard-shell :is(.reading-details, .reading-more, .ui-records, .ui-table-pagination) { min-width: 0; max-width: 100%; }
+html[data-ui-cohesion] body.dashboard-shell :is(.reading-details, .ui-records) { margin-block: 8px; }
+html[data-ui-cohesion] body.dashboard-shell :is(.reading-details, .reading-more, .ui-records) > summary,
+html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination :is(button, select) {
+  box-sizing: border-box;
+  min-height: 34px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-control-border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: var(--ui-font-control);
+  line-height: 1.4;
+}
+html[data-ui-cohesion] body.dashboard-shell :is(.reading-details, .reading-more, .ui-records) > summary {
+  width: fit-content;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+html[data-ui-cohesion] body.dashboard-shell :is(.reading-details, .reading-more, .ui-records)[open] > summary,
+html[data-ui-cohesion] body.dashboard-shell :is(.reading-details, .reading-more, .ui-records) > summary:hover,
+html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination button:enabled:hover {
+  color: var(--primary-strong);
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+html[data-ui-cohesion] body.dashboard-shell .reading-details[open] > summary { margin-bottom: 8px; }
+html[data-ui-cohesion] body.dashboard-shell .pw-details.reading-details { margin: 0; }
+html[data-ui-cohesion] body.dashboard-shell .pw-details[open] > summary { margin-bottom: 10px; }
+html[data-ui-cohesion] body.dashboard-shell .reading-more-content {
+  position: fixed;
+  z-index: 150;
+  display: grid;
+  gap: 4px;
+  width: max-content;
+  max-width: 100%;
+  margin-top: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  overflow: auto;
+}
+html[data-ui-cohesion] body.dashboard-shell .reading-details p { max-width: 75ch; line-height: 1.6; overflow-wrap: anywhere; }
+html[data-ui-cohesion] body.dashboard-shell .reading-more-content :is(button, a) {
+  min-height: 34px;
+  padding: 6px 8px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--ui-font-control);
+}
+html[data-ui-cohesion] body.dashboard-shell .reading-exception {
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--ui-warning-bg);
+  color: var(--ui-warning-text);
+  font-size: var(--ui-font-label);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination,
+html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination { margin-block: 8px; }
+html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination :is(button, select) { flex: none; }
+html[data-ui-cohesion] body.dashboard-shell :is(.ui-records-count, .ui-table-page-label) {
+  color: var(--text-secondary);
+  font-size: var(--ui-font-label);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+html[data-ui-cohesion] body.dashboard-shell .ui-records-count { margin-inline-start: 6px; }
+html[data-ui-cohesion] body.dashboard-shell .ui-records .table-wrap { max-width: 100%; overflow-x: auto; }
+html[data-ui-cohesion] body.dashboard-shell .ui-records .ui-data-tools input[type="search"] { max-width: 100%; min-width: 0; }
+html[data-ui-cohesion] body.dashboard-shell .flow-member-reading { display: grid; justify-items: end; }
+html[data-ui-cohesion] body.dashboard-shell .reading-row-action {
+  color: var(--primary-strong);
+  font-size: var(--ui-font-label);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Financial gains/losses remain distinct from UI success/error and thresholds. */
+html[data-ui-cohesion] body.dashboard-shell :is(.positive, .flow-positive, [data-polarity="positive"], [data-tone="rise"]) { color: var(--positive); }
+html[data-ui-cohesion] body.dashboard-shell :is(.negative, .flow-negative, [data-polarity="negative"], [data-tone="safe"]) { color: var(--negative); }
+html[data-ui-cohesion] body.dashboard-shell .flow-offsets p:first-child strong { color: var(--positive); }
+html[data-ui-cohesion] body.dashboard-shell .flow-offsets p:last-child strong { color: var(--negative); }
+html[data-ui-cohesion] body.dashboard-shell .pw-badge[data-tone="rise"] { color: var(--positive); background: #fff1f0; border-color: #f0c9c5; }
+html[data-ui-cohesion] body.dashboard-shell .pw-badge[data-tone="safe"] { color: var(--negative); background: #edf8f0; border-color: #bfdfc9; }
+html[data-ui-cohesion] body.dashboard-shell .pw-badge[data-tone="warning"] { color: var(--ui-warning-text); }
+
+/* Interaction feedback is shared; data values/crosshairs never animate. */
+html[data-ui-cohesion] body.dashboard-shell :is(button, input, select, textarea, summary, .ui-button, .sidebar-standalone, .strategy-item) {
+  transition: color var(--ui-feedback-duration) ease, background-color var(--ui-feedback-duration) ease, border-color var(--ui-feedback-duration) ease;
+}
+html[data-ui-cohesion] body.dashboard-shell :is(.ui-button, .button, .shell-sidebar-toggle):not(:disabled):hover {
+  color: var(--primary-strong);
+  border-color: var(--primary);
+  background-color: var(--primary-bg);
+}
+html[data-ui-cohesion] body.dashboard-shell :is(.sidebar-standalone, .strategy-item, .sidebar-section-toggle):hover { color: var(--primary-strong); background: var(--ui-hover); }
+html[data-ui-cohesion] body.dashboard-shell :is(.sidebar-standalone, .strategy-item)[aria-current="page"],
+html[data-ui-cohesion] body.dashboard-shell.sidebar-collapsed .sidebar-section:has([aria-current="page"]) > .sidebar-section-toggle {
+  color: var(--primary-strong);
+  background: var(--primary-bg);
+  box-shadow: none;
+  outline: none;
+}
+html[data-ui-cohesion] body.dashboard-shell :is(button[aria-pressed="true"], button[aria-selected="true"], .prism-range-button.active, .anchor-range-button.active, .bond-value-range-button.active):not(:where(table button, #atlas-area button)) {
+  color: var(--primary-strong);
+  background-color: var(--primary-bg);
+  border-color: #b9cef5;
+}
+html[data-ui-cohesion] body.dashboard-shell #suite-content :is(.suite-modes, .suite-rangebar, .anchor-quick-periods) button[aria-pressed="true"] { color: var(--primary-strong); background-color: var(--primary-bg); border-color: #b9cef5; }
+html[data-ui-cohesion] body.dashboard-shell :is(.ui-button--primary, .refresh-button, .flow-primary, [data-dashboard-update], #overview-update) {
+  color: #fff;
+  background-color: var(--primary);
+  border-color: var(--primary);
+}
+html[data-ui-cohesion] body.dashboard-shell :is(.ui-button--primary, .refresh-button, .flow-primary, [data-dashboard-update], #overview-update):not(:disabled):hover { color: #fff; background-color: var(--primary-strong); border-color: var(--primary-strong); }
+html[data-ui-cohesion] body.dashboard-shell :is(button, .ui-button):not(:disabled):active { border-color: var(--primary-strong); }
+html[data-ui-cohesion] body.dashboard-shell :is(button, input, select, textarea):disabled { opacity: .55; cursor: not-allowed; }
+html[data-ui-cohesion] body.dashboard-shell :is(.ui-button, .button):disabled { color: var(--text-secondary); background-color: var(--surface-soft); border-color: var(--border); }
+html[data-ui-cohesion] body.dashboard-shell [aria-disabled="true"] { cursor: not-allowed; }
+html[data-ui-cohesion] body.dashboard-shell :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 3px;
+}
+html[data-ui-cohesion] body.dashboard-shell .strategy-sidebar :focus-visible { outline-offset: -2px; }
+
+/* Floating surfaces use the same edge, elevation and short entrance. */
+html[data-ui-cohesion] body.dashboard-shell :is(dialog, .guide-dialog, .pw-picker-panel, .ui-floating-surface, #anchor-more-menu, #compare-options) {
+  border-color: var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-raised);
+  background-color: var(--surface);
+  color: var(--text-primary);
+}
+html[data-ui-cohesion] body.dashboard-shell .app-topbar .pw-date-settings .control-panel { border-color: var(--border); border-radius: var(--radius-card); box-shadow: var(--shadow-raised); }
+html[data-ui-cohesion] body.dashboard-shell .ui-surface-enter { animation: ui-cohesion-enter var(--ui-menu-duration) cubic-bezier(.16, 1, .3, 1); }
+html[data-ui-cohesion] body.dashboard-shell :is(dialog, .guide-dialog).ui-surface-enter { animation-duration: var(--ui-dialog-duration); }
+@keyframes ui-cohesion-enter { from { opacity: .75; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Route identity is available before body.prism-active and async data arrive. */
+html[data-ui-cohesion][data-dashboard-view="prism"] :is(#etf-metrics, #main-data-panel, #index-total-panel),
+html[data-ui-cohesion][data-dashboard-view="prism"] .dashboard-content > .panel:has(#main-chart),
+html[data-ui-cohesion][data-dashboard-view="etf"] #prism-content { display: none; }
+html[data-ui-cohesion][data-dashboard-view="prism"] .shell-page-context,
+html[data-ui-cohesion][data-dashboard-view="prism"] :is(#page-subline, #strategy-universe) { display: none; }
+html[data-ui-cohesion][data-dashboard-view="prism"] body.dashboard-shell .dashboard-content { container: prism-workspace / inline-size; }
+html[data-ui-cohesion][data-dashboard-view="prism"] body .pw-picker-group.pw-broad-only { display: flex; }
+html[data-ui-cohesion][data-dashboard-view="prism"] body .pw-date-settings.pw-broad-only { display: block; }
+
+/* Only view data is withheld while loading; navigation and real status stay live. */
+html[data-ui-cohesion] .ui-view-placeholder { display: none; }
+html[data-ui-cohesion][data-ui-loading] .ui-view-placeholder,
+html[data-ui-cohesion] .ui-view-placeholder.ui-view-error,
+html[data-ui-cohesion][data-ui-load-error] .ui-view-placeholder { display: grid; gap: 16px; margin-bottom: 16px; }
+html[data-ui-cohesion][data-ui-loading] :is(#etf-metrics, #index-total-panel, #main-data-panel, #prism-content),
+html[data-ui-cohesion][data-ui-loading] .dashboard-content > .panel:has(#main-chart) { display: none; }
+html[data-ui-cohesion] .ui-view-placeholder > p { margin: 0; color: var(--text-secondary); font-size: 13px; }
+html[data-ui-cohesion] .ui-view-placeholder > button { justify-self: start; }
+html[data-ui-cohesion] .ui-skeleton-card { min-width: 0; min-height: 224px; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+html[data-ui-cohesion] .ui-skeleton-card:first-of-type { min-height: 112px; }
+html[data-ui-cohesion] .ui-skeleton-card > span { display: block; height: 12px; max-width: 100%; width: 36%; margin-bottom: 16px; border-radius: 4px; background: #e8edf3; }
+html[data-ui-cohesion] .ui-skeleton-card > span + span { width: 68%; background: #f0f3f7; }
+html[data-ui-cohesion] .ui-view-placeholder.ui-view-error,
+html[data-ui-cohesion][data-ui-load-error] .ui-view-placeholder { padding: 16px; border: 1px solid #edc7c2; border-radius: var(--radius-card); background: var(--ui-error-bg); }
+html[data-ui-cohesion] .ui-view-error > p,
+html[data-ui-cohesion][data-ui-load-error] .ui-view-placeholder > p { color: var(--error); }
+html[data-ui-cohesion] .ui-view-error .ui-skeleton-card,
+html[data-ui-cohesion][data-ui-load-error] .ui-view-placeholder .ui-skeleton-card { display: none; }
+html[data-ui-cohesion] .ui-data-pending { position: relative; }
+html[data-ui-cohesion] .ui-data-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  background: rgb(255 255 255 / 88%);
+  color: var(--text-secondary);
+  font-family: var(--ui-font-family);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+}
+html[data-ui-cohesion] .ui-data-pending[data-ui-preserve="false"] > :not(.ui-data-loading-overlay) { visibility: hidden; }
+html[data-ui-cohesion] .ui-data-pending[data-ui-preserve="true"] > .ui-data-loading-overlay { align-items: flex-start; justify-content: flex-end; padding: 8px 12px; background: rgb(255 255 255 / 12%); }
+html[data-ui-cohesion] .ui-data-pending[data-ui-preserve="true"] > .ui-data-loading-overlay > * { margin: 0; padding: 4px 8px; border-radius: 4px; background: rgb(255 255 255 / 96%); }
+html[data-ui-cohesion] .ui-data-pending[data-ui-preserve="true"] :is(.chart, .strength-chart, .flow-chart, .research-chart, .flow-amount, .kpis, .index-kpis) { opacity: .72; }
+
+@media (max-width: 1000px) {
+  html[data-ui-cohesion] body.dashboard-shell .dashboard-content { padding: 16px; }
+}
+@media (max-width: 700px) {
+  html[data-ui-cohesion] body.dashboard-shell .dashboard-content { padding: 12px 12px 32px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar,
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar { padding: 8px 10px; gap: 8px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar .shell-page-header { min-width: 0; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar .shell-page-header > * { max-width: 100%; }
+  /* Use the anchor's row assignments with room for full-size control text. */
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 6px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar h1 { font-size: 16px; min-width: 0; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar :is(button, input, select, summary, a) { min-height: 32px; padding: 4px 6px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar .suite-tabs button { padding-inline: 6px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar .shell-sidebar-toggle { width: 26px; padding-inline: 3px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar #anchor-parameters-open { width: auto; font-size: var(--ui-font-control); }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar #anchor-parameters-open::before { content: none; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar > label:not(#single-picker-label) { gap: 4px; font-size: var(--ui-font-label); }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar #suite-date { width: 118px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar .anchor-bar-actions { flex-wrap: nowrap; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar :is(.anchor-bar-actions, .suite-tabs, #suite-latest) { white-space: nowrap; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar .suite-tabs button { flex: none; }
+  html[data-ui-cohesion] body.dashboard-shell .pw-hero > .pw-date-controls,
+  html[data-ui-cohesion] body.dashboard-shell .pw-details { padding-inline: 12px; }
+  html[data-ui-cohesion] body.dashboard-shell .ui-records .ui-data-tools label { flex-wrap: wrap; }
+  html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination .ui-table-page-label { order: 1; flex-basis: 100%; }
+  html[data-ui-cohesion] body.dashboard-shell .reading-more-content { max-width: min(100%, 13rem); }
+  html[data-ui-cohesion] .ui-skeleton-card { padding: 16px; min-height: 192px; }
+}
+@media (max-width: 360px) {
+  html[data-ui-cohesion] body.dashboard-shell .anchor-research-bar .suite-tabs { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+  html[data-ui-cohesion] body.dashboard-shell .anchor-research-bar :is(#single-picker-label, #compare-picker, .anchor-bar-actions) { grid-row: 3; }
+  html[data-ui-cohesion] body.dashboard-shell .anchor-research-bar > label:not(#single-picker-label),
+  html[data-ui-cohesion] body.dashboard-shell .anchor-research-bar #suite-latest { grid-row: 4; }
+}
+@media (any-pointer: coarse) {
+  html[data-ui-cohesion] body.dashboard-shell :is(.ui-button, .button, .sidebar-standalone, .sidebar-section-toggle, .strategy-item) { min-height: 44px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar :is(button, input, select, summary, .ui-button) { min-height: 36px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar.anchor-research-bar :is(button, input, select, summary, a) { min-height: 36px; }
+  html[data-ui-cohesion] body.dashboard-shell .app-topbar .pw-stepper button { min-width: 32px; }
+  html[data-ui-cohesion] body.dashboard-shell :is(.pw-picker-option, .ui-industry-option, #anchor-more-menu button) { min-height: 44px; }
+  html[data-ui-cohesion] body.dashboard-shell :is(.reading-details, .reading-more, .ui-records) > summary,
+  html[data-ui-cohesion] body.dashboard-shell .ui-table-pagination :is(button, select) { min-height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-cohesion] { scroll-behavior: auto; }
+  html[data-ui-cohesion] body.dashboard-shell :is(button, input, select, textarea, summary, .ui-button, .sidebar-standalone, .strategy-item) { transition: none; }
+  html[data-ui-cohesion] body.dashboard-shell .ui-surface-enter { animation: none; }
+}
+
+/* Opening emphasis in prism strategy guides, above the standard introduction. */
+html[data-ui-cohesion] body.dashboard-shell .guide-content p.guide-emphasis {
+  margin: 0 0 20px; font-size: 20px; font-weight: 700; line-height: 1.7; color: var(--ink);
+}

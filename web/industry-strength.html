@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1"><script src="ui-bootstrap.js?v=20261129-style-prism"></script><script src="reading-ui.js?v=20261126-reading2"></script>
+  <title>行业强弱 RS · 申万一级行业</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="theme.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="ui-components.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="styles.css?v=20261115-etf-index-split1">
+  <link rel="stylesheet" href="industry-strength.css?v=20261121-update1">
+  <script src="echarts.min.js"></script>
+  <script src="chart-theme.js"></script>
+  <link rel="stylesheet" href="workbench-ui.css?v=20261122-3">
+<link rel="stylesheet" href="dashboard-shell.css?v=20261126-1">
+  <link rel="stylesheet" href="reference-pages.css?v=20261126-1">
+  <link rel="stylesheet" href="reference-rs.css?v=20261126-heading2">
+<link rel="stylesheet" href="ui-cohesion.css?v=20261126-reading2">
+<link rel="stylesheet" href="page-exports.css?v=20261128-export1"><script src="report-capture.js?v=20261128-export1" defer></script><script src="page-exports.js?v=20261128-export1" defer></script>
+</head>
+<body class="rs-lab reference-page">
+  <main class="dashboard-layout shell app-layout">
+    <aside data-dashboard-navigation data-active-section="industry-strength"></aside>
+    <div class="dashboard-content content-column">
+      <header class="page-hero hero bento-hero">
+        <div class="page-heading">
+          <h1>行业轮动／行业RS</h1>
+          <div class="rs-industry-picker"><label for="rs-industry-select">选择行业</label><select id="rs-industry-select" aria-label="选择行业"></select></div>
+          <p class="subline">本页保留迁移前的历史计算口径，供回顾使用；最新正式与候选排名请在信息总览切换，来源准入状态见数据中心。</p>
+        </div>
+        <div class="rs-heading-actions"><button id="strength-update" class="ui-button ui-button--primary strength-update-button" type="button"
+                title="增量更新行业行情并重算 RS；不更新股息率">增量更新（含行业 RS）</button></div>
+      </header>
+      <p id="strength-update-status" class="strength-update-status hidden" role="status" aria-live="polite"></p>
+      <p id="rs-error" role="alert" hidden></p>
+      <div class="rs-controls reference-card" aria-label="行业强弱时间范围与历史观察日">
+        <div class="prism-range-group" role="group" aria-label="时间范围">
+          <button type="button" class="prism-range-button" data-strength-range="6m">6M</button>
+          <button type="button" class="prism-range-button" data-strength-range="1y">1Y</button>
+          <button type="button" class="prism-range-button" data-strength-range="3y">3Y</button>
+          <button type="button" class="prism-range-button" data-strength-range="5y">5Y</button>
+          <button type="button" class="prism-range-button" data-strength-range="all">全部</button>
+        </div>
+        <span id="strength-view-range">显示区间：正在加载…</span>
+        <div class="rs-observation"><label class="strength-date-control">观察日 <input id="strength-date-input" type="date" aria-label="选择行业排名观察日"></label><span id="strength-observation-date">当前观察日：最新交易日</span><button id="strength-unlock" type="button" class="prism-unlock hidden">回到最新</button><label class="rs-ranking-control">排名类型 <select id="strength-ranking-type"><option value="OFFICIAL">正式排名</option><option value="CANDIDATE">候选排名 · 研究</option><option value="LEGACY">历史结果 · 研究</option></select></label></div>
+      </div>
+      <section class="strength-summary" aria-label="当前行业强弱概览">
+        <div><div class="rs-name-row"><strong id="strength-name">—</strong><span class="rs-close-tag">指数收盘 <strong id="rs-close">—</strong></span></div><strong id="rs-identity">—</strong></div>
+        <div><span>综合 RS 得分</span><strong id="strength-score">—</strong></div>
+        <div><span>31 行业排名</span><strong id="strength-rank">—</strong></div>
+        <div><span>20 / 40 / 60 日得分</span><strong id="strength-components">—</strong></div>
+      </section>
+      <div class="strength-primary-charts reference-card">
+      <section class="panel strength-chart-panel" aria-labelledby="strength-price-title">
+        <div class="panel-heading"><div><h2 id="strength-price-title">行业指数收盘点位</h2><p>申万一级行业原始收盘点位</p></div><div class="chart-legend-mini"><span><i style="--swatch:#475569"></i>行业指数收盘点位</span></div></div>
+        <div id="strength-price-chart" class="strength-chart" role="img" aria-label="所选行业指数收盘点位曲线"></div>
+      </section>
+      <section class="panel strength-chart-panel" aria-labelledby="strength-rs-title">
+        <div class="panel-heading"><div><h2 id="strength-rs-title">行业 RS 指标</h2><p>90 关注线 · 50 中线 · 10 低位线</p></div><div class="chart-legend-mini"><span><i style="--swatch:#2563eb"></i>综合 RS</span><span><i style="--swatch:#d93025"></i>关注区 ≥90</span><span><i style="--swatch:#0d9488"></i>低位区 ≤10</span></div></div>
+        <div id="strength-rs-chart" class="strength-chart" role="img" aria-label="所选行业RS得分曲线及10、50、90参考线"></div>
+      </section>
+      </div>
+      <section class="panel strength-ranking" aria-labelledby="strength-ranking-title">
+        <div class="panel-heading"><div><h2 id="strength-ranking-title">行业 RS 排名</h2><p id="strength-ranking-date">最新交易日</p></div></div>
+        <div id="strength-ranking-chart" class="strength-ranking-chart" role="img" aria-label="31个申万一级行业按RS得分从高到低纵向排列的柱状图"></div>
+      </section>
+      <section class="panel"><h2>全行业强弱矩阵</h2><div class="rs-matrix-legend"><span>RS 热力色阶：≥85 深蓝 · 65–84.9 浅蓝 · 45–64.9 淡蓝 · &lt;45 灰白</span></div><div class="table-wrap"><table id="rs-matrix"><thead><tr><th>名次</th><th>行业</th><th>20日 RS</th><th>40日 RS</th><th>60日 RS</th><th>综合 RS</th><th>收盘点位</th></tr></thead><tbody></tbody></table></div></section>
+      <section class="panel"><h2>名次变化 · 前20个交易日对比</h2><p id="rs-shift-context"></p><div class="table-wrap"><table id="rs-shifts"><thead><tr><th>行业</th><th>前期名次</th><th>当日名次</th><th>升降</th><th>综合 RS</th><th>收盘点位</th></tr></thead><tbody></tbody></table></div></section>
+      <p class="strength-basis">计算口径：过去 20、40、60 个交易日的收盘涨跌幅分别在当日 31 个申万一级行业中排名，最弱为 0、最强为 100，并列取平均名次，RS 为三项得分的算术平均。2019 年起的历史数据含申万 2021 分类回溯区间；Wind 单源补齐记录不等同于双源核验。原始指数点位未确认为全收益口径。指标用于历史观察，不构成投资建议。</p>
+    </div>
+  </main>
+  <script src="navigation.js?v=20261129-research-nav"></script>
+  <script src="industry-strength.js?v=20261129-research-nav"></script>
+<script src="workbench-ui.js?v=20261126-reading2" defer></script>
+<script src="ui-interactions.js?v=20261126-1" defer></script></body>
+</html>

@@ -17,7 +17,8 @@ from .index_verification import (ReferenceHTTPError, ReferenceTransportError,
                                  collect_cni_route_approvals, report, verify)
 from .update_data import update_dataset
 from .snapshot import read_dataset, read_manifest
-from .industry_total_return_sync import sync as sync_industry_total_return
+from .update_orchestration import market_failure_results, market_results, run_supplemental
+from time import monotonic
 
 
 def _recent_start(database: Path, code: str, overlap_days: int) -> str | None:
@@ -120,7 +121,9 @@ def _daily_metrics(database: Path, data_root: Path, reference_dates: dict[str, s
 def run_daily(*, database: Path = DATABASE_PATH, data_root: Path = DATA_ROOT,
               overlap_days: int = 7, through: str | None = None,
               sample_history: bool = False, publish: bool = True,
-              verifier=verify, publisher=update_dataset) -> dict:
+              verifier=verify, publisher=update_dataset,
+              industry_overlap_days: int = 7, supplemental_runner=None,
+              task_id: str | None = None) -> dict:
     if overlap_days < 1:
         raise ValueError("overlap_days must be positive")
     today = datetime.now(ZoneInfo("Asia/Shanghai"))
@@ -180,9 +183,12 @@ def run_daily(*, database: Path = DATABASE_PATH, data_root: Path = DATA_ROOT,
     report(database, data_root / "verification")
     reference_dates = _reference_dates(database)
     publication = {"status":"NOT_REQUESTED"}
+    market_summary = None
+    market_started = monotonic()
     if publish:
         try:
-            summary = publisher(require_reference_verification=True,end_date=through)
+            publish_kwargs = {"task_id": task_id} if task_id and publisher is update_dataset else {}
+            summary = publisher(require_reference_verification=True,end_date=through,**publish_kwargs)
             # ETF feeds can lag the issuer's index close. Publish the index
             # component separately when its verified reference extends beyond
             # the common ETF date; strategy pairs retain their common date.
@@ -190,7 +196,9 @@ def run_daily(*, database: Path = DATABASE_PATH, data_root: Path = DATA_ROOT,
             if any(code not in ("480080", "480081") and row["reference_date"] and
                    row["reference_date"] > (row["published_date"] or "")
                    for code,row in before_index_refresh.items()):
-                summary = publisher(require_reference_verification=True,index_only=True,end_date=through)
+                summary = publisher(require_reference_verification=True,index_only=True,
+                                    end_date=through,**publish_kwargs)
+            market_summary = summary
             publication = {"status":summary.get("publicationStatus", "PUBLISHED"),"snapshot_id":summary.get("snapshot_id"),
                            "latest_index_date":summary.get("indexLatestTradeDate"),
                            "provider_summary":summary.get("providerSummary",{})}
@@ -199,9 +207,25 @@ def run_daily(*, database: Path = DATABASE_PATH, data_root: Path = DATA_ROOT,
             # provider exception text (which might include a signed URL).
             publication = {"status":"WITHHELD","reason":_failure_reason(error),
                            "error_type":type(error).__name__}
+    market_duration_ms = max(0, round((monotonic() - market_started) * 1000))
+    datasets = (market_results(market_summary, duration_ms=market_duration_ms) if market_summary else
+                market_failure_results(publication["reason"], error_type=publication.get("error_type"),
+                                       duration_ms=market_duration_ms, database=database)
+                if publish else [])
+    if publish and (supplemental_runner is not None or publisher is update_dataset):
+        runner = supplemental_runner or run_supplemental
+        supplemental_kwargs = {"task_id": task_id} if task_id else {}
+        datasets.extend(runner(database, through, overlap_days=industry_overlap_days,
+                               **supplemental_kwargs))
+    overall_state = ("VERIFY_ONLY" if not publish else
+                     "SUCCEEDED" if len(datasets) == 4 and all(
+                         row["state"] in {"PUBLISHED", "NO_NEW_ROWS"} for row in datasets) else
+                     "PARTIAL" if any(row["state"] in {"PUBLISHED", "NO_NEW_ROWS"}
+                                      for row in datasets) else "FAILED")
     payload = {"run_date":today.date().isoformat(),"through":through,
                "overlap_trading_days":overlap_days,"sample_history":sample_history,
-               "indexes":statuses,"publication":publication,
+               "indexes":statuses,"publication":publication,"overall_state":overall_state,
+               "datasets":datasets,
                "latest_metrics":_daily_metrics(database,data_root,reference_dates,through,statuses)}
     destination = data_root / "verification" / "daily" / f"{through}.json"
     destination.parent.mkdir(parents=True,exist_ok=True)
@@ -225,6 +249,8 @@ def _failure_reason(error: Exception) -> str:
 
 
 def main(argv=None) -> None:
+    from .jobs import claim_job, record_dataset_rows, set_job
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--overlap-days",type=int,default=7)
     parser.add_argument("--through",help="YYYYMMDD")
@@ -232,23 +258,43 @@ def main(argv=None) -> None:
     parser.add_argument("--verify-only",action="store_true")
     parser.add_argument("--industry-overlap-days",type=int,default=7)
     args = parser.parse_args(argv)
-    result = run_daily(overlap_days=args.overlap_days,through=args.through,
-                       sample_history=args.sample_history,publish=not args.verify_only)
-    industry = {"status":"SKIPPED_VERIFY_ONLY"}
+    job_id = None
     if not args.verify_only:
-        try:
-            rows = sync_industry_total_return(end=result["through"],
-                                              overlap_days=args.industry_overlap_days)
-            industry = {"status":"UPDATED", "series":len(rows),
-                        "added":sum(row["added"] for row in rows),
-                        "revised":sum(row["revised"] for row in rows)}
-        except Exception as error:
-            industry = {"status":"FAILED", "error_type":type(error).__name__}
-    print(json.dumps({"checked":sum(x["status"]=="CHECKED" for x in result["indexes"].values()),
+        window = args.through or datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        job, created = claim_job(DATA_ROOT, "all_prices", window, "daily", reuse_success=False)
+        if not created:
+            raise SystemExit("another update task is active for this window")
+        job_id = job["job_id"]
+        set_job(DATA_ROOT, job_id, state="RUNNING", stage="VERIFY_REFERENCES")
+    try:
+        result = run_daily(overlap_days=args.overlap_days,through=args.through,
+                           sample_history=args.sample_history,publish=not args.verify_only,
+                           industry_overlap_days=args.industry_overlap_days,
+                           database=DATABASE_PATH, data_root=DATA_ROOT, task_id=job_id)
+        if job_id:
+            record_dataset_rows(DATA_ROOT, job_id, result.get("datasets", []))
+            outcome = result.get("overall_state")
+            set_job(DATA_ROOT, job_id, state="SUCCEEDED" if outcome == "SUCCEEDED" else
+                    "PARTIAL" if outcome == "PARTIAL" else "FAILED",
+                    stage="DAILY_COMPLETED", snapshot_id=result.get("publication", {}).get("snapshot_id"),
+                    publication_status=result.get("publication", {}).get("status"))
+    except Exception as error:
+        if job_id:
+            set_job(DATA_ROOT, job_id, state="FAILED", stage="DAILY_INTERRUPTED",
+                    error=type(error).__name__)
+        raise
+    by_id = {item["dataset_id"]: item for item in result.get("datasets", [])}
+    industry = by_id.get("industry_total_return", {"state":"SKIPPED", "reason_code":"SKIPPED_VERIFY_ONLY"})
+    wind = by_id.get("wind_all_a", {"state":"SKIPPED", "reason_code":"SKIPPED_VERIFY_ONLY"})
+    print(json.dumps({"task_id":job_id,
+                      "checked":sum(x["status"]=="CHECKED" for x in result["indexes"].values()),
                       "unavailable":sum(x["status"]!="CHECKED" for x in result["indexes"].values()),
                       "publication":result["publication"],
-                      "industry_total_return":industry},ensure_ascii=False))
-    if result["publication"]["status"] == "WITHHELD" or industry["status"] == "FAILED":
+                      "overall_state":result.get("overall_state"),
+                      "industry_total_return":industry,"wind_all_a":wind,
+                      "datasets":result.get("datasets", [])},ensure_ascii=False))
+    if result["publication"]["status"] == "WITHHELD" or any(
+            row["state"] == "FAILED" for row in result.get("datasets", [])):
         raise SystemExit(2)
 
 

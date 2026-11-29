@@ -1,5 +1,9 @@
 # 代码与数据分离部署
 
+核验证据随数据目录迁移。新增证据使用数据根相对路径，读取器兼容旧 Windows 和 WSL 路径，并在当前数据目录内按原件哈希复核。已有目录可在停止更新后运行 `python -m scripts.evidence_archive --data-dir <数据目录>`，命令先校验原件、创建数据库备份，再迁移路径。
+
+需要可独立恢复的行情与证据备份时，运行 `python -m scripts.windows_local_release prepare --data-dir <数据目录> --backup-dir <新的外部备份目录>`。清单覆盖数据库、当前发布快照及 `verification/`、`raw/`、`source_events/`，并验证引用原件的哈希。`preflight` 可检查备份完整性。准备与回滚期间停止服务和更新器，以保持跨文件一致性。
+
 本地开发默认仍读仓库 `data/`。服务器须先把现有真实数据**人工核对并迁移**到独立持久目录，再将 `ETF_DATA_DIR` 设置为该绝对路径。不能用本地旧 `.db` 或 JSON 覆盖服务器可能较新的数据；首次迁移前先用 `python -m scripts.backup_db --target <新的备份路径>` 创建一致性 SQLite 备份，核对 Manifest、release 引用与权限。
 
 Windows 代码包示例（输出放仓库外）：

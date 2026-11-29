@@ -1,0 +1,68 @@
+body.prism-active{--background:#faf8f2;--surface:#faf8f2;--border:#d3d8d5;--text-primary:#1c333c;--text-secondary:#50697b;background:var(--background)}
+.prism-active .dashboard-content{max-width:none;margin:0;width:100%;container:prism-page / inline-size}
+.prism-active .page-hero{display:grid;grid-template-columns:minmax(0,1fr) 440px;align-items:start}
+/* Grid owns the layout: a horizontal flex-basis must never become a height. */
+.prism-active .page-hero .control-panel{flex:none;width:100%;align-self:start;align-content:start;grid-auto-rows:auto}
+.prism-active .page-hero{padding:8px 0 14px}
+.prism-active #page-title{font-size:22px}
+.prism-active #prism-content .prism-observation{display:flex;justify-content:space-between;align-items:center;background:transparent;border:0;border-radius:0;padding:16px 0;gap:24px}
+.prism-active #prism-observation h2{font:clamp(30px,3cqi,40px)/1.3 Georgia,"Songti SC",SimSun,serif;margin:0 0 8px}
+.prism-active #prism-observation>div:first-child{display:block}
+.prism-active #prism-observation .research-difference strong{font:48px/1 Georgia,serif;display:inline}
+.prism-active .prism-observation p{font-size:13px;color:var(--text-secondary);margin:0}
+.prism-active .research-difference{white-space:nowrap;align-self:flex-end}
+.prism-active .prism-observation .research-difference strong{color:var(--text-primary)}
+.prism-active .prism-observation .research-difference span{display:inline;font-size:13px}
+.research-date-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:10px 0;border-top:1px solid var(--text-primary);font-size:13px}
+.research-date-controls label{font-size:17px;font-weight:700}
+.research-date-controls input{width:150px;min-height:34px;padding:4px 8px;background:transparent;border:1px solid var(--border);border-radius:3px;font:inherit;color:inherit}
+.prism-active #prism-snapshot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 24px;padding:4px 0 12px;margin:0;background:transparent;border:0;border-radius:0}
+.prism-active #prism-snapshot>div{min-width:0;max-width:360px}
+.research-reading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px;margin-top:8px;font-variant-numeric:tabular-nums}
+.prism-active #prism-snapshot h3{font-size:12px;color:var(--text-secondary);font-weight:500;margin:0 0 10px;line-height:1.6}
+.research-reading strong{white-space:nowrap;font-weight:600}
+.research-slider{display:flex;gap:14px;align-items:center;padding:8px 0 12px;font-size:12px}
+.research-slider input{flex:1;min-width:0;min-height:24px;height:24px;padding:0;accent-color:#24766f}
+.research-slider button{background:transparent;border:1px solid var(--border);padding:6px 10px;border-radius:3px;color:var(--text-primary);cursor:pointer}
+.prism-active #prism-time-toolbar{border:0;border-block:1px solid var(--text-primary);border-radius:0;padding:10px 0;background:transparent;margin:0}
+.prism-active #prism-selected-date,.prism-active #prism-unlock{display:none}
+.prism-active .prism-range-button{border:1px solid var(--border);border-radius:3px;margin-right:3px}
+.prism-active .prism-range-button.active{background:var(--text-primary);color:#fff}
+.prism-active #prism-content .research-chart-row{display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px;padding:14px 0;margin:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent}
+.prism-active #prism-content > .panel.research-chart-row{border-radius:0;margin-bottom:0}
+.prism-active #prism-content .research-chart-row .chart{height:205px;min-width:0}
+.prism-active .research-chart-caption{padding-top:30px}
+.prism-active #prism-content .research-chart-caption h2{font-size:17px;margin:0 0 12px}
+.research-chart-value{font:24px/1.5 Georgia,serif;font-variant-numeric:tabular-nums}
+.research-cumulative{padding:16px 0;border-bottom:1px solid var(--border)}
+.research-cumulative>summary{cursor:pointer;font-weight:600;font-size:15px}
+.prism-active #prism-content .research-cumulative .chart-panel{border-radius:0;background:transparent;padding:16px 0}
+.prism-active #prism-content .research-cumulative .chart{height:300px}
+.prism-active #prism-data-panel{margin-top:14px}
+@media(max-width:1100px){.prism-active #prism-snapshot{grid-template-columns:1fr 1fr;gap:20px}.prism-active #prism-content .research-chart-row{grid-template-columns:150px minmax(0,1fr)}.prism-active .research-difference{align-self:center}.prism-active .prism-observation .research-difference strong{font-size:44px}}
+@media(max-width:600px){.prism-active #prism-content .prism-observation{flex-direction:column;align-items:flex-start;gap:16px}.prism-active .research-difference{align-self:flex-start}.prism-active #prism-snapshot{grid-template-columns:1fr;gap:18px}.research-reading{justify-content:flex-start;gap:14px}.prism-active #prism-content .research-chart-row{grid-template-columns:1fr;gap:0}.prism-active .research-chart-caption{padding:0}.prism-active #prism-content .research-chart-caption h2{display:inline;margin-right:16px}.prism-active #prism-content .research-chart-row .chart{height:220px}.research-slider{flex-wrap:wrap}.research-slider label{width:100%}.research-date-controls{gap:8px}.prism-active .prism-time-toolbar{gap:10px}.prism-active .prism-range-group{width:100%}}
+/* Adapt to the research column, including space consumed by the sidebar. */
+@container prism-page (max-width:900px){
+  .prism-active #prism-snapshot{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+}
+@container prism-page (max-width:880px){
+  .prism-active .page-hero{grid-template-columns:1fr;gap:12px}
+  .prism-active .page-hero .control-panel{width:min(100%,520px);justify-self:start}
+  .prism-active #prism-observation .research-difference strong{font-size:40px}
+}
+@container prism-page (max-width:680px){
+  .prism-active #prism-content .research-chart-row{grid-template-columns:1fr;gap:0}
+  .prism-active .research-chart-caption{padding:0;display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 16px}
+  .prism-active #prism-content .research-chart-caption h2{margin:0}
+  .prism-active #prism-content .prism-observation{flex-wrap:wrap;gap:12px}
+}
+@container prism-page (max-width:480px){
+  .prism-active .page-hero .control-panel{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+  .prism-active .control-panel label[for=benchmark-date]{grid-column:1;grid-row:1}
+  .prism-active .control-panel label[for=end-date]{grid-column:2;grid-row:1}
+  .prism-active #benchmark-date{grid-column:1;grid-row:2}
+  .prism-active #end-date{grid-column:2;grid-row:2}
+  .prism-active .control-panel .refresh-button{grid-column:1;grid-row:3}
+  .prism-active .control-panel .guide-button{grid-column:2;grid-row:3}
+  .prism-active #prism-snapshot{grid-template-columns:1fr;gap:14px}
+}

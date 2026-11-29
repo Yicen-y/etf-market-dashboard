@@ -41,9 +41,7 @@ def test_prism_observation_state_distinguishes_locking():
     assert 'event.key==="Escape"' in script
 
 
-def test_dividend_sort_label_matches_code_sort_implementation():
+def test_retired_dividend_monitor_does_not_load_sorting_controller():
     html = read("dividend.html")
-    script = read("dividend.js")
-    assert "按TTM排序" not in html
-    assert "按代码" in html
-    assert "localeCompare" in script
+    assert "location.replace" in html
+    assert 'src="dividend.js' not in html

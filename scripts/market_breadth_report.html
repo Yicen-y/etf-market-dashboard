@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>沪深 A 股破净占比复算</title>
+<style>
+:root{font-family:"Microsoft YaHei","Noto Sans SC",sans-serif;color:#243b4a;background:#f2f5f4}*{box-sizing:border-box}body{margin:0}main{max-width:1280px;margin:auto;padding:40px 28px}h1{font-size:30px;letter-spacing:-1px;margin:0 0 12px}h2{font-size:19px;margin:0 0 12px}p{line-height:1.8;margin:10px 0}.muted{color:#647781;font-size:13px}.notice{padding:16px 20px;background:#fff4df;border-left:4px solid #b77b21;margin:24px 0}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.card,section{background:#fff;border:1px solid #dce5e2;border-radius:8px;padding:20px}.card strong{display:block;font-size:28px;color:#126e69;margin-top:8px}.card span{font-size:13px;color:#60737d}section{margin:18px 0}.chart{overflow:hidden;position:relative;height:370px;width:100%}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid #e4ebe8;vertical-align:top}th{color:#506771}.scroll{overflow:auto}a{color:#126e69}summary{cursor:pointer}li{margin:10px 0;line-height:1.7}#latest{font-size:15px}footer{padding:12px 0;color:#647781;font-size:12px;line-height:1.8}@media(max-width:650px){main{padding:24px 14px}.cards{grid-template-columns:repeat(2,1fr)}h1{font-size:24px}.card{padding:14px}.card strong{font-size:23px}section{padding:14px}.chart{overflow:hidden;position:relative;height:330px}th,td{min-width:95px}}
+</style></head><body><main>
+<h1>沪深 A 股破净占比复算</h1>
+<p class="muted">2005 年 1 月 1 日 — 2026 年 10 月 13 日 · Wind 原始回执 · 每日收盘口径</p>
+<div class="notice" id="status"></div>
+<div class="cards" id="cards"></div>
+<p id="latest"></p>
+<section><h2>破净占比</h2><p class="muted">占比 = 破净家数 ÷ 当日上市 A 股总数。拖动下方滑块缩放，悬停查看日期与读数。缺失处保留断点。</p><div class="chart" id="ratio"></div></section>
+<section><h2>破净家数与上市家数</h2><p class="muted">左轴为破净家数，右轴为上市家数。上市家数已取回的区间也单独展示。</p><div class="chart" id="counts"></div></section>
+<section><h2>占比分布</h2><p class="muted" id="distribution-note"></p><div class="chart" id="distribution"></div></section>
+<section><h2>与原文统计对照</h2><div class="scroll"><table><thead><tr><th>项目</th><th>原文</th><th>本次复算</th></tr></thead><tbody id="comparison"></tbody></table></div><p class="muted">原文末日数据日期为 2026-10-13。本次明确采用沪深口径，分母含净资产非正公司。原文完整样本和分母定义仍待作者数据核对。</p></section>
+<section><h2>原文底部案例</h2><div class="scroll"><table><thead><tr><th>月份区间</th><th>原文</th><th>配对覆盖</th><th>已取回占比范围</th><th>区间内已取回峰值日期</th></tr></thead><tbody id="cases"></tbody></table></div><p class="muted">峰值从指定月份内已取回的数据计算。月份案例未指定精确交易日，覆盖不足时只展示已取回部分。</p></section>
+<section><h2>数据口径与核验状态</h2>
+<ul><li>目标股票池为当日已上市未摘牌的沪深普通 A 股，包括后来退市的公司，破净条件为 0 &lt; PB(LF) &lt; 1。查询按这些条件发出，后端未返回可验证的 PB 财报生效和全股票池定义，范围核验仍待完成。</li>
+<li>分母为沪市主板 A 股 G8324463、深市 A 股 G8324476、自 2019-07-22 起的科创板 M0341773 之和。科创板开市前计 0。其他数据缺失保持空值。分市场指标来自不同发布来源，板块覆盖的一致性仍需抽样复核。</li>
+<li>2007 年 3 月的明细回执含后来退市的 600091.SH，支持部分退市样本被保留。该回执缺少完整性证明，单独归档，未用于汇总计算。</li>
+<li>仅接收明确包含“日期”和“沪深破净家数”的汇总表。个股列表、单市场列表及错误回执单独记录。返回 0 才记为 0，接口缺行保持缺失。</li>
+<li id="calendar-note"></li><li>每日 CSV 的 RETURNED_SCOPE_PENDING 表示分子分母均有回执且可计算，后端统计口径仍待核验。MISSING 表示至少一项缺失。图表数值为待核验的复算结果。</li></ul>
+<p><a href="daily.csv" download>下载每日 CSV</a> · <a href="summary.json">统计与证据索引</a> · <a href="README.md">采集与续跑说明</a></p>
+<details><summary>查看数据缺口与接口回执问题</summary><ul id="issues"></ul></details></section>
+<footer id="source"></footer></main>
+<script>__ECHARTS__</script>
+<script>
+const dataset=__DATA__;
+const {rows,summary:s,histogram}=dataset;
+const fmt=(v,d=2)=>v==null?'待补齐':Number(v).toFixed(d);
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.querySelector('#status').textContent=s.complete?'每日数值已配齐，统计口径核验待完成。':'采集未完成。Wind 在批量查询时返回账户积分余额不足。已保存取回数据，空白区间等待续采。全样本频率、历史极值和历史分位待补齐后计算。';
+document.querySelector('#cards').innerHTML=[['目标交易日',s.expected_days],['已取回破净家数',s.count_days],['可计算占比天数',s.paired_days],['配对覆盖率',fmt(s.coverage_pct)+'%']].map(([k,v])=>`<div class="card"><span>${k}</span><strong>${v}</strong></div>`).join('');
+document.querySelector('#latest').textContent=`截止日 ${s.end}，已取回破净 ${s.last.below_book??'待补齐'} 家，上市 ${s.last.listed_total??'待补齐'} 家，占比 ${fmt(s.last.ratio_pct)}${s.last.ratio_pct==null?'':'%'}。`;
+const stats=s.full_stats;
+const comparisons=[['交易日总数','5,274',`${s.expected_days}（本地交易日历）；配对 ${s.paired_days} 天`],['占比 ≥10% 的交易日频率','8.1%',stats?fmt(stats.ge_10_pct)+'%':'全样本待补齐'],['占比 ≥12% 的交易日频率','3.9%',stats?fmt(stats.ge_12_pct)+'%':'全样本待补齐'],['截止日破净家数','427',s.last.below_book??'待补齐'],['截止日占比','8.17%',fmt(s.last.ratio_pct)+(s.last.ratio_pct==null?'':'%')],['截止日历史分位','约83%',stats?fmt(stats.last_percentile)+'%':'全样本待补齐'],['全样本占比最低 / 最高','—',s.complete?fmt(s.sample_min.ratio_pct)+'% / '+fmt(s.sample_max.ratio_pct)+'%':'全样本待补齐']];
+document.querySelector('#comparison').innerHTML=comparisons.map(r=>'<tr>'+r.map(v=>`<td>${esc(v)}</td>`).join('')+'</tr>').join('');
+document.querySelector('#cases').innerHTML=s.cases.map(c=>`<tr><td>${esc(c.period)}</td><td>${esc(c.claimed)}</td><td>${c.available} / ${c.expected}</td><td>${c.available?fmt(c.min)+'% — '+fmt(c.max)+'%':'待补齐'}</td><td>${c.peak?.date??'待补齐'}</td></tr>`).join('');
+document.querySelector('#calendar-note').textContent=`交易日轴采用项目已有 ${s.calendar.source}，覆盖截止 ${s.calendar.covered_through}。本区间共有 ${s.expected_days} 个交易日，与原文差 ${s.expected_days-5274} 天。日历证据哈希保存在 summary.json。`;
+document.querySelector('#issues').innerHTML=s.issues.map(x=>`<li><a href="raw/${encodeURIComponent(x.file)}">${esc(x.file)}</a> — ${esc(x.reason)}</li>`).join('');
+document.querySelector('#source').textContent=`数据来源于万得 Wind 金融数据服务。交易日历来源见口径说明。报告生成于 ${s.generated_at}。共归档 ${s.evidence.length} 份回执，逐份 SHA-256 见统计文件。`;
+document.querySelector('#distribution-note').textContent=`分布基于已取回的 ${s.paired_days} 个配对交易日，占目标区间 ${fmt(s.coverage_pct)}%。当前样本按试查区间采集，完整区间分布待补齐。`;
+const dates=rows.map(r=>r.date);
+const charts=[];
+function timeline(id,series,yAxis){
+ const chart=echarts.init(document.getElementById(id));
+ chart.setOption({animation:false,color:['#127b73','#b78332'],legend:{top:0},grid:{left:65,right:65,top:48,bottom:82},tooltip:{confine:true,trigger:'axis',valueFormatter:v=>v==null?'缺失':fmt(v)},xAxis:{type:'category',data:dates,boundaryGap:false,axisLabel:{formatter:v=>v.slice(0,7)}},yAxis,dataZoom:[{type:'inside',filterMode:'none'},{type:'slider',bottom:8,filterMode:'none'}],series});charts.push(chart);return chart;
+}
+const line=(name,key,extra={})=>({name,type:'line',data:rows.map(r=>r[key]),connectNulls:false,showSymbol:false,...extra});
+timeline('ratio',[line('破净占比（%）','ratio_pct',{markLine:{symbol:'none',label:{formatter:p=>p.value+'%'},data:[{yAxis:10},{yAxis:12}]}})],{type:'value',name:'%',min:0});
+timeline('counts',[line('破净家数','below_book'),line('上市家数','listed_total',{yAxisIndex:1})],[{type:'value',name:'破净家数',min:0},{type:'value',name:'上市家数',min:0}]);
+const distribution=echarts.init(document.querySelector('#distribution'));
+const binMax=Math.max(20,Math.min(100,Math.ceil(s.sample_max?.ratio_pct??0)+1));
+distribution.setOption({animation:false,color:['#127b73'],grid:{left:65,right:25,top:35,bottom:55},tooltip:{confine:true,trigger:'axis'},xAxis:{type:'category',data:histogram.slice(0,binMax).map((_,i)=>`${i}—${i+1}%`),axisLabel:{rotate:35}},yAxis:{type:'value',name:'配对天数',minInterval:1},series:[{name:'已取回交易日数',type:'bar',data:histogram.slice(0,binMax)}]});charts.push(distribution);
+window.addEventListener('resize',()=>charts.forEach(c=>{c.dispatchAction({type:'hideTip'});c.resize();}));
+window.reportCharts=charts;
+</script></body></html>

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from .evidence_paths import evidence_matches
 from .config import DATA_ROOT, DATABASE_PATH
 from .snapshot import read_manifest, resolve_file
 
@@ -36,10 +37,10 @@ def build_summary(database=DATABASE_PATH, data_root=DATA_ROOT):
         http_403_diagnostics = [{"diagnostic_json": diagnostic, "attempts": count}
                                 for diagnostic,count in db.execute("SELECT diagnostic_json,COUNT(*) FROM index_reference_failures WHERE json_extract(diagnostic_json,'$.http_status')=403 GROUP BY diagnostic_json")]
     reference_failures = [batch_id for batch_id,path,digest in reference
-                          if not path or not Path(path).is_file() or sha256(Path(path)) != digest]
+                          if not path or not evidence_matches(data_root, path, digest)]
     identity = json.loads((verification / "identity" / "identity-evidence.json").read_text(encoding="utf-8"))
     identity_failures = [code for code,item in identity["indexes"].items()
-                         if not Path(item["path"]).is_file() or sha256(Path(item["path"])) != item["sha256"]]
+                         if not item.get("path") or not evidence_matches(data_root, item["path"], item["sha256"])]
     manifest = read_manifest(data_root)
     paths = (data_root / "current_manifest.json", resolve_file(data_root, manifest["files"]["index"]))
     file_digests = {path.relative_to(data_root.parent).as_posix(): sha256(path) for path in paths}

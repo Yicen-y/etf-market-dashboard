@@ -2,7 +2,7 @@ import pytest
 
 from scripts.fetch_data import FetchResult
 from scripts import update_data
-from scripts.storage import init_database
+from scripts.storage import init_reliability_schema, publish_snapshot
 
 
 @pytest.mark.parametrize("archived,issue_code", [
@@ -13,11 +13,13 @@ def test_sina_candidate_cannot_replace_published_price(monkeypatch, tmp_path, ar
     monkeypatch.setattr(update_data, "fetch_htbr_closes", lambda *args: (_ for _ in ()).throw(RuntimeError("unavailable")))
     data = tmp_path / "data"
     data.mkdir()
+    publish_snapshot(data, "trusted", {"snapshot_id": "trusted", "records": [], "flatRecords": []},
+                     {"snapshot_id": "trusted", "records": [], "flatRecords": []})
     published = data / "current_manifest.json"
-    published.write_text('{"snapshot_id":"trusted"}', encoding="utf-8")
+    original_pointer = published.read_bytes()
     monkeypatch.setattr(update_data, "DATA_PATH", data / "etf_prices.json")
     monkeypatch.setattr(update_data, "DATABASE_PATH", data / "market.db")
-    init_database(data / "market.db")
+    init_reliability_schema(data / "market.db")
     monkeypatch.setattr(update_data, "PRODUCTS", {"510330": {}})
     monkeypatch.setattr(update_data, "read_records", lambda _: [])
     monkeypatch.setattr(update_data, "read_index_records", lambda _: [])
@@ -32,4 +34,4 @@ def test_sina_candidate_cannot_replace_published_price(monkeypatch, tmp_path, ar
         update_data.update_dataset(end_date="20260105")
     assert any(row.get("upstream_publisher") == "Sina" for row in captured)
     assert any(row.get("issue_code") == issue_code for row in captured)
-    assert published.read_text(encoding="utf-8") == '{"snapshot_id":"trusted"}'
+    assert published.read_bytes() == original_pointer

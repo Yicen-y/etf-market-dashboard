@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 
 from .backup_db import backup_database
+from .evidence_archive import inventory as evidence_inventory
 from .snapshot import read_dataset, read_manifest, resolve_file
 
 
@@ -21,7 +22,7 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def inspect(data_dir: Path, *, include_legacy: bool = False) -> dict:
+def inspect(data_dir: Path, *, include_legacy: bool = False, include_evidence: bool = True) -> dict:
     data_dir = data_dir.resolve(strict=True)
     database = data_dir / "etf_market.db"
     with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
@@ -38,7 +39,12 @@ def inspect(data_dir: Path, *, include_legacy: bool = False) -> dict:
         names.extend(("etf_prices.json", "index_prices.json"))
     names.extend(manifest["files"][key] for key in ("etf", "index"))
     files = {name: _sha(resolve_file(data_dir, name)) for name in names}
-    return {"snapshot_id": manifest["snapshot_id"], "integrity": integrity, "files": files}
+    if include_evidence:
+        files.update(evidence_inventory(data_dir, database))
+    result = {"snapshot_id": manifest["snapshot_id"], "integrity": integrity, "files": files}
+    if include_evidence:
+        result["evidence_included"] = True
+    return result
 
 
 def prepare(data_dir: Path, backup_dir: Path) -> dict:
@@ -77,7 +83,8 @@ def rollback(data_dir: Path, backup_dir: Path, expected_current: str) -> dict:
     inventory_path = backup_dir / "backup_inventory.json"
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     legacy_names = tuple(name for name in ("etf_prices.json", "index_prices.json") if name in inventory["files"])
-    source = inspect(backup_dir, include_legacy=bool(legacy_names))
+    include_evidence = inventory.get("evidence_included", False)
+    source = inspect(backup_dir, include_legacy=bool(legacy_names), include_evidence=include_evidence)
     if source != inventory:
         raise ValueError("backup inventory or files changed")
     current = read_manifest(data_dir)
@@ -103,16 +110,18 @@ def rollback(data_dir: Path, backup_dir: Path, expected_current: str) -> dict:
     for name in inventory["files"]:
         if name not in {"etf_market.db", "current_manifest.json", "etf_prices.json", "index_prices.json"}:
             target = resolve_file(data_dir, name)
-            if target.exists() and _sha(target) != inventory["files"][name]:
+            mutable_evidence = not name.startswith("releases/")
+            if target.exists() and _sha(target) != inventory["files"][name] and not mutable_evidence:
                 raise ValueError("immutable release file differs from backup")
-            if not target.exists():
+            if not target.exists() or mutable_evidence:
                 replace_from_backup(name)
     for name in ("etf_market.db", *legacy_names, "current_manifest.json"):
         replace_from_backup(name)
-    restored = inspect(data_dir, include_legacy=bool(legacy_names))
-    if restored != inventory:
+    restored = inspect(data_dir, include_legacy=bool(legacy_names), include_evidence=include_evidence)
+    if (restored["snapshot_id"] != inventory["snapshot_id"] or restored["integrity"] != inventory["integrity"]
+            or any(restored["files"].get(name) != digest for name, digest in inventory["files"].items())):
         raise ValueError("rollback completed but final inventory differs")
-    return restored
+    return inventory
 
 
 def main() -> None:

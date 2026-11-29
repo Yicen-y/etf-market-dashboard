@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
 from server import app
 from scripts.anchor.api import load_snapshot
+from scripts.import_wind_alla import SCHEMA as WIND_ALL_A_SCHEMA
+from scripts.wind_alla_incremental import verify_calendar
 import hashlib
 import json
 import pytest
@@ -39,6 +41,57 @@ def test_nikkei_anchor_is_labeled_as_price_index_not_total_return(monkeypatch):
     assert item['provenance'] == 'WIND_MCP_NAME_LOOKUP_UNVERIFIED_CODE'
     assert '不是日经全收益指数' in data['data_note']
     assert item['rows'][-1]['close'] > 10000
+
+
+def test_wind_all_a_anchor_uses_only_calendar_checked_points(monkeypatch, tmp_path):
+    database = tmp_path / 'wind-all-a.db'
+    days = ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19']
+    values = [100.0, 110.0, 120.0, 130.0]
+    with sqlite3.connect(database) as db:
+        db.executescript(WIND_ALL_A_SCHEMA)
+        db.execute('INSERT INTO wind_index_kline_batches VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                   ('batch-1', '881001.WI', 'Wind MCP', 'index_data.get_index_kline', '{}',
+                    '2026-11-19T16:00:00+08:00', 'a' * 64, b'fixture', days[0], days[-1], 4))
+        for day, value in zip(days, values):
+            db.execute('INSERT INTO wind_index_daily_prices VALUES (?,?,?,?,?,?,?,?,?,?)',
+                       ('881001.WI', day, str(value), str(value), str(value), str(value),
+                        None, None, f'{day}T15:00:00+08:00', 'batch-1'))
+        assert verify_calendar(db, set(days), days[-1])['status'] == 'PASS'
+    monkeypatch.setattr('scripts.anchor.api.DATABASE_PATH', database)
+    client = TestClient(app)
+    response = client.get('/api/anchor/metrics', params={
+        'index_code': '881001.WI', 'ma_window': 3, 'upper_pct': .25, 'lower_pct': .20})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    item = data['indexes']['881001.WI']
+    assert data['snapshot_id'] is None
+    assert item['return_type'] == 'unverified'
+    assert item['provenance'] == 'WIND_MCP_CALENDAR_PASS_RETURN_TYPE_UNCONFIRMED'
+    assert item['rows'][0]['ma'] is None
+    assert item['rows'][-1]['tradeDate'] == '20261119'
+    assert item['rows'][-1]['ma'] == pytest.approx(120)
+    assert item['rows'][-1]['upper'] == pytest.approx(150)
+    assert item['rows'][-1]['lower'] == pytest.approx(96)
+    assert item['rows'][-1]['deviation'] == pytest.approx(130 / 120 - 1)
+    assert item['missing_dates'] == []
+
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE wind_index_daily_prices SET verification_status='UNVERIFIED' WHERE trade_date=?", (days[-1],))
+    blocked = client.get('/api/anchor/metrics', params={'index_code': '881001.WI', 'ma_window': 3})
+    assert blocked.status_code == 200
+    blocked_item = blocked.json()['indexes']['881001.WI']
+    assert blocked_item['missing_dates'] == ['20261119']
+    assert blocked_item['rows'][-1]['close'] is None
+    assert blocked_item['rows'][-1]['quality'] == 'BLOCKED'
+
+
+def test_wind_all_a_anchor_requires_verified_calendar(monkeypatch, tmp_path):
+    database = tmp_path / 'empty.db'
+    monkeypatch.setattr('scripts.anchor.api.DATABASE_PATH', database)
+    response = TestClient(app).get('/api/anchor/metrics?index_code=881001.WI')
+    assert response.status_code == 503
+    assert '万得全A数据不可用' in response.json()['detail']
+    assert not database.exists()
 
 
 def test_backtest_pins_snapshot_and_rejects_unverified_tradeable_asset(monkeypatch, tmp_path):

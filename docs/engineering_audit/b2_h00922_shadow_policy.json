@@ -1,0 +1,38 @@
+{
+  "routes": [
+    {
+      "dataset_id": "index_daily_close",
+      "instrument_id": "INDEX:CSI:H00922",
+      "provider_id": "official_index_http",
+      "role": "PRIMARY",
+      "priority": 10,
+      "symbol_verified": true,
+      "mapping_evidence": "CSI H00922 official identity in scripts/index_verification.py",
+      "expected_symbol": "H00922",
+      "expected_upstream": "CSI",
+      "expected_return_type": "total_return",
+      "expected_adjustment": "none",
+      "expected_unit": "INDEX_POINT",
+      "expected_currency": "CNY",
+      "expected_calendar": "MAINLAND",
+      "basis_evidence": "CSI 000922 total-return factsheet registered in scripts/index_verification.py"
+    },
+    {
+      "dataset_id": "index_daily_close",
+      "instrument_id": "INDEX:CSI:H00922",
+      "provider_id": "archived_akshare_csi",
+      "role": "SHADOW",
+      "priority": 20,
+      "symbol_verified": true,
+      "mapping_evidence": "Archived AkShare CSI response retains index code and Total Return Index name",
+      "expected_symbol": "H00922",
+      "expected_upstream": "CSI",
+      "expected_return_type": "total_return",
+      "expected_adjustment": "none",
+      "expected_unit": "INDEX_POINT",
+      "expected_currency": "CNY",
+      "expected_calendar": "MAINLAND",
+      "basis_evidence": "CSI 000922 total-return factsheet registered in scripts/index_verification.py"
+    }
+  ]
+}

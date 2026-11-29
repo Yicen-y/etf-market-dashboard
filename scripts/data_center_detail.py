@@ -337,7 +337,7 @@ def build_detail(data_root: Path, database: Path, snapshot_id: str | None, expec
                        "operational_status":_overall_status(quality=quality),
                        "verification_coverage":None,"open_issue_count":0,
                        "last_valid_date":local["latest_date"],"previous_release_available":bool(snapshot_id),
-                       "affected_dashboards":["股息率","红利研究"]})
+                       "affected_dashboards":[]})
     bond = _bond_file(data_root)
     bond_stale = bool(bond and expected_mainland and bond.get("latest_date") and bond["latest_date"] < expected_mainland)
     bond_quality = "STRUCTURE_PASS" if bond and bond["status"] == "READY" else "UNKNOWN"
@@ -352,7 +352,7 @@ def build_detail(data_root: Path, database: Path, snapshot_id: str | None, expec
                    "operational_status":_overall_status(False,bond_stale,bond_quality),
                    "verification_coverage":None,"open_issue_count":0,
                    "last_valid_date":bond["latest_date"] if bond else None,"previous_release_available":bool(snapshot_id),
-                   "affected_dashboards":["股债性价比"]})
+                   "affected_dashboards":["沪深300与国债"]})
     for row in series:
         kind, code = row["type"], row["code"]
         latest = row.get("last_valid_date")

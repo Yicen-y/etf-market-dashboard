@@ -21,8 +21,8 @@ powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalAddress 127.0.0.1
 if not errorlevel 1 goto :port_busy
 
 echo Starting ETF Market Dashboard with QuaTra...
-start "" "http://127.0.0.1:8000/web/"
-"%PYTHON_EXE%" -m uvicorn server:app --host 127.0.0.1 --port 8000
+start "" "http://127.0.0.1:8001/web/"
+"%PYTHON_EXE%" -m uvicorn server:app --host 127.0.0.1 --port 8001
 
 echo.
 echo Server stopped.

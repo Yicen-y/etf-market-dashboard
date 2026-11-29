@@ -14,6 +14,7 @@ from scripts.storage import init_reliability_schema, publish_snapshot
 @pytest.fixture(autouse=True)
 def stub_daily_reference_checks(monkeypatch):
     monkeypatch.setattr(server, "run_daily", lambda **kwargs: {"through": "20261118", "indexes": {}})
+    monkeypatch.setattr(server, "run_supplemental", lambda *_args, **_kwargs: [])
 
 
 def test_atomic_claim_reuses_active_window(tmp_path):

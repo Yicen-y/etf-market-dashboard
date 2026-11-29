@@ -2,85 +2,122 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1"><script src="ui-bootstrap.js?v=20261129-style-prism"></script><script src="reading-ui.js?v=20261126-reading2"></script>
   <title>信息总览 · 投资分析看板</title>
-  <link rel="stylesheet" href="theme.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="ui-components.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="overview.css?v=20261115-overview2">
+  <link rel="stylesheet" href="theme.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="ui-components.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="overview.css?v=20261122-admission1">
+  <link rel="stylesheet" href="workbench-ui.css?v=20261122-3">
+  <link rel="stylesheet" href="overview-briefing.css?v=20261124-progress1">
+<link rel="stylesheet" href="dashboard-shell.css?v=20261126-1">
+<link rel="stylesheet" href="ui-cohesion.css?v=20261126-reading2">
+<link rel="stylesheet" href="overview-monitor.css?v=20261128-flow1">
+<link rel="stylesheet" href="page-exports.css?v=20261128-export1"><script src="report-capture.js?v=20261128-export1" defer></script><script src="page-exports.js?v=20261128-export1" defer></script>
 </head>
-<body>
+<body class="briefing-mode">
   <main class="dashboard-layout">
     <aside data-dashboard-navigation data-active-section="overview"></aside>
-    <div class="dashboard-content">
-      <header class="page-hero overview-hero">
-        <div class="page-heading">
-          <p class="eyebrow">投资分析看板 / 总览</p><h1>信息总览</h1>
-          <p class="subline">从已发布收盘数据查看 ETF 阶段表现、轮动状态与最近触发。</p>
-        </div>
-        <div class="overview-observation">
-          <span>最新观察交易日</span><strong id="overview-observation">—</strong>
-          <a href="./data-center.html">查看数据中心</a>
-        </div>
+    <div class="dashboard-content overview-page">
+      <header class="briefing-dateline">
+        <div><time id="overview-observation">交易日读取中</time><span id="briefing-weekday"></span></div>
+        <div class="briefing-verification"><span>策略数据覆盖 <strong id="overview-complete">—</strong></span><a id="briefing-source-state" href="#briefing-sources">来源核验中</a></div>
       </header>
+      <section class="overview-update-module" aria-label="数据更新进度"><div class="overview-update-actions"><button id="overview-update" class="ui-button" type="button" title="增量更新各数据源并重算行业RS；研究专题数据请在对应研究页刷新">增量更新</button><button id="overview-progress-toggle" class="ui-button" type="button" aria-expanded="false" aria-controls="overview-progress-panel">更新进度 <span id="overview-progress-count">尚无本次任务</span></button></div><div id="overview-progress-panel" hidden><div class="overview-progress-heading"><strong id="overview-progress-stage">点击增量更新后，可查看各数据源结果</strong><button id="overview-progress-retry" type="button">刷新进度</button></div><p id="overview-progress-note" role="status" aria-live="polite"></p><div class="overview-progress-scroll" tabindex="0" aria-label="各数据源更新状态，可横向滚动"><table><thead><tr><th>数据</th><th>结果</th><th>有效数据日</th><th>获取</th><th>校验</th><th>发布</th></tr></thead><tbody id="overview-progress-rows"></tbody></table></div><a id="overview-progress-link" href="./data-center.html">查看任务详情 →</a></div></section>
       <div class="overview-loadline" role="status"><span id="overview-meta">正在读取已发布快照…</span><button id="overview-retry" class="ui-button hidden" type="button">重试</button></div>
-      <div id="overview-content" class="hidden">
-        <section class="overview-headline-grid" aria-label="最新轮动观察">
-          <article class="overview-headline-card overview-headline-card--signals">
-            <span class="overview-card-kicker">最新交易日触发</span><strong id="overview-triggered">—</strong>
-            <p id="overview-triggered-copy">正在核对收盘信号…</p>
-            <a href="#overview-events-panel">查看近期触发 <span aria-hidden="true">→</span></a>
-          </article>
-          <article class="overview-headline-card overview-headline-card--quality">
-            <span class="overview-card-kicker">完整指数策略</span><strong id="overview-complete">—</strong>
-            <p id="overview-quality-copy">正在核对组合数据…</p>
-            <a href="#overview-index-panel">查看各组状态 <span aria-hidden="true">→</span></a>
-          </article>
-          <article class="overview-headline-card overview-headline-card--spread">
-            <span class="overview-card-kicker">红利 − 成长 ETF 阶段收益差</span><strong id="overview-spread">—</strong>
-            <p id="overview-spread-copy">按共同基准日的 ETF 收盘价计算</p>
-            <a href="./index.html?strategy=dividend-growth">查看 ETF 轮动 <span aria-hidden="true">→</span></a>
-          </article>
-        </section>
-        <nav class="overview-shortcuts" aria-label="快捷查看其他看板">
-          <span>快捷查看</span>
-          <a href="./index.html?strategy=dividend-growth">ETF轮动 <span aria-hidden="true">↗</span></a>
-          <a href="./index.html?strategy=prism">三棱镜策略 <span aria-hidden="true">↗</span></a>
-          <a href="./anchor.html">五年之锚 <span aria-hidden="true">↗</span></a>
-          <a href="./fund-flow.html">ETF资金流向 <span aria-hidden="true">↗</span></a>
-        </nav>
-        <section class="panel overview-etf-panel" aria-labelledby="overview-etf-title">
-          <div class="panel-heading"><div><p class="overview-section-kicker">ETF 价格表现</p><h2 id="overview-etf-title">收益对比</h2><p id="etf-dates">正在读取基准日期…</p></div><a href="./index.html?strategy=dividend-growth">查看详细走势 <span aria-hidden="true">→</span></a></div>
-          <dl id="overview-etf" class="overview-etf"></dl>
-          <p class="overview-footnote">按收盘价相对同一基准日计算；ETF 价格收益不含分红再投资。</p>
-        </section>
-        <div class="overview-detail-grid">
-        <section id="overview-events-panel" class="panel overview-events-panel" aria-labelledby="overview-events-title">
-          <div class="panel-heading"><div><p class="overview-section-kicker">最近变化</p><h2 id="overview-events-title">近期触发</h2></div>
-            <label for="event-period">事件范围 <select id="event-period"><option value="5">近5个交易日</option><option value="1" selected>最新交易日</option></select></label>
+      <div id="overview-update-status" class="overview-update-status hidden" role="status" aria-live="polite"></div>
+
+      <div id="overview-content" class="overview-content hidden">
+        <section id="overview-signals" aria-labelledby="overview-signals-title">
+          <div class="signal-heading">
+            <h1 id="overview-signals-title">信号总览</h1>
+            <label for="event-period">查看范围 <select id="event-period"><option value="1" selected>最新交易日</option><option value="5">近5个交易日</option></select></label>
           </div>
-          <ul id="overview-events" class="overview-events"></ul>
-          <p class="overview-footnote">RSI 30、70 为观察阈值；事件只使用已发布收盘数据，不代表可按当日收盘价交易。</p>
+          <dl class="signal-counts">
+            <div><dt>当日新触发</dt><dd><strong id="signal-new-count">—</strong><span id="signal-new-unit">条</span></dd></div>
+            <div><dt>持续满足</dt><dd id="signal-persistent">未接入</dd></div>
+            <div><dt>待判定</dt><dd id="signal-undetermined">读取中</dd></div>
+          </dl>
+          <p id="signal-coverage" class="signal-coverage">正在读取已发布事件…</p>
+          <div class="signal-modules" role="group" aria-label="信号模块">
+            <button type="button" data-signal-module="all" aria-pressed="true">全部</button>
+            <button type="button" data-signal-module="anchor" aria-pressed="false">五年之锚 <span>待配置</span></button>
+            <button type="button" data-signal-module="rs" aria-pressed="false">行业 RS <span>待配置</span></button>
+            <button type="button" data-signal-module="industry" aria-pressed="false">行业三棱镜 <span>待配置</span></button>
+            <button type="button" data-signal-module="strategy" aria-pressed="false">策略三棱镜</button>
+          </div>
+          <div id="signal-results" aria-live="polite"></div>
+          <details id="signal-rules" class="signal-rules">
+            <summary>规则与接入状态 · 3 类待配置</summary>
+            <div class="signal-rule-scroll" tabindex="0" aria-label="信号规则接入状态">
+              <table><thead><tr><th>模块</th><th>接入状态</th><th>规则范围</th></tr></thead><tbody>
+                <tr><th>五年之锚</th><td>规则待配置</td><td>偏离率阈值、穿越方向待确认；通道参数不作为触发规则。</td></tr>
+                <tr><th>行业 RS</th><td>规则待配置</td><td>分数门槛、连续交易日数量及排名口径待确认。</td></tr>
+                <tr><th>行业三棱镜</th><td>规则待配置</td><td>收益差均线周期、穿越方向及布林带条件待确认。</td></tr>
+                <tr><th>策略三棱镜</th><td>已接入新触发</td><td id="signal-existing-rule">沿用已发布快照的事件规则。</td></tr>
+              </tbody></table>
+            </div>
+            <p>新触发记录阈值穿越发生的交易日；持续满足需另行计算。待配置模块不参与计数，数据缺失不等于没有信号。</p>
+          </details>
         </section>
-        <section id="overview-index-panel" class="panel overview-index-panel" aria-labelledby="overview-index-title">
-          <div class="panel-heading"><div><p class="overview-section-kicker">策略状态</p><h2 id="overview-index-title">指数轮动 <span id="overview-group-count" class="overview-count"></span></h2></div>
-            <label for="overview-filter">组合筛选 <select id="overview-filter">
-              <option value="all">全部</option><option value="latest">最新交易日触发</option>
-              <option value="recent">近5日触发</option><option value="quality">数据异常</option>
+
+        <section id="overview-anchors" aria-labelledby="overview-anchor-title">
+          <div class="panel-heading"><div><h2 id="overview-anchor-title">五年之锚 · 三指数对照</h2><p id="anchor-meta">距各自 1250 日均线 · 数据读取中</p></div><button id="overview-anchor-retry" type="button">刷新锚数据</button></div>
+          <div id="overview-anchor-readings" class="overview-anchor-readings" aria-live="polite"></div>
+          <p class="overview-footnote">标尺以均线为零点，三项使用相同比例；阴影为各自通道。这里只展示当前位置，信号规则待配置。</p>
+        </section>
+
+        <section class="panel overview-etf-panel" aria-labelledby="overview-etf-title">
+          <div class="panel-heading">
+            <div><h2 id="overview-etf-title">沪深300成长与红利 · 区间收益</h2><p id="etf-dates">正在读取共同区间…</p></div>
+            <a href="./index.html?strategy=dividend-growth">查看走势 →</a>
+          </div>
+          <div id="overview-etf" aria-live="polite"></div>
+        </section>
+        <section id="overview-index-panel" class="overview-index-panel" aria-labelledby="overview-index-title">
+          <div class="panel-heading">
+            <div><h2 id="overview-index-title">三棱镜策略 <span id="overview-group-count" class="overview-count"></span></h2></div>
+            <label for="overview-filter">筛选 <select id="overview-filter">
+              <option value="all">全部策略</option><option value="latest">最新交易日触发</option>
+              <option value="recent">近5日触发</option><option value="quality">数据需核验</option>
             </select></label>
           </div>
-          <p class="overview-footnote">“相对占优”仅描述历史 40 日收益差。缺失指标保持为空，组合日期可能不同。</p>
-          <div class="table-wrap" tabindex="0" aria-label="指数轮动总览表">
-            <table><thead><tr><th>组合</th><th>当前偏向</th><th>40日收益差</th><th>比值距MA242</th><th>RSI14</th><th>最近事件</th><th>触发日期</th><th>数据状态</th></tr></thead>
-            <tbody id="overview-rows"></tbody></table>
-          </div>
-          <div id="overview-mobile-list" class="overview-mobile-list" aria-label="指数轮动组合"></div>
+          <div id="overview-rows" class="overview-strategy-grid" aria-label="三棱镜策略状态"></div>
+          <div id="overview-strategy-more" class="overview-strategy-more-wrap"></div>
         </section>
+
+        <div class="overview-topic-grid" aria-label="专题观察">
+          <section class="panel overview-topic overview-topic--industry" aria-labelledby="overview-industry-title">
+            <div class="panel-heading"><h2 id="overview-industry-title">行业轮动 · RS Top 3</h2><a id="overview-industry-strength-link" href="./industry-strength.html">进入行业看板 →</a></div>
+            <div class="overview-industry-layout">
+              <div class="overview-industry-content">
+                <div class="overview-inline-meta"><span id="industry-rs-status">正式排名</span><time id="industry-rs-date">—</time><label>查看 <select id="industry-rs-type"><option value="OFFICIAL">正式</option><option value="CANDIDATE">候选</option></select></label></div>
+                <ol id="industry-rs-list" class="overview-rs-list"><li>正在读取行业排名…</li></ol>
+                <button id="industry-detail-toggle" type="button" aria-expanded="false" aria-controls="industry-rs-list">行业三棱镜概况</button>
+                <p class="overview-industry-note">三棱镜使用相关中证全收益指数与万得全A；它与申万 RS 指数的分类及收益口径不同。</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel overview-topic overview-topic--flow" aria-labelledby="overview-flow-title">
+            <div class="panel-heading"><h2 id="overview-flow-title">沪深300 ETF 资金流向</h2><a id="overview-flow-link" href="./fund-flow.html">详情 →</a></div>
+            <div class="overview-flow-ranges" role="group" aria-label="资金流向时间范围"><button type="button" data-overview-flow-range="3m" aria-pressed="false">3M</button><button type="button" data-overview-flow-range="6m" aria-pressed="false">6M</button><button type="button" data-overview-flow-range="1y" aria-pressed="false">1Y</button><button type="button" data-overview-flow-range="3y" aria-pressed="false">3Y</button><button type="button" data-overview-flow-range="5y" aria-pressed="false">5Y</button><button type="button" data-overview-flow-range="all" aria-pressed="true">全部</button></div>
+            <div id="overview-flow-legend" class="overview-flow-legend" aria-label="四只ETF曲线图例"></div>
+            <div id="overview-flow-chart" role="img" aria-label="四只主要沪深300 ETF 区间累计净申赎曲线，单位亿元"></div>
+            <p id="fund-flow-meta" class="overview-footnote" role="status">正在读取四只 ETF 历史…</p><p id="fund-flow-status" class="overview-footnote"></p><button id="overview-flow-retry" type="button" hidden>重试读取</button>
+          </section>
+
         </div>
-        <details class="overview-provenance"><summary>数据快照与计算口径</summary><p id="overview-snapshot"></p></details>
+
+        <details id="briefing-sources" class="overview-provenance"><summary>来源核验与计算口径</summary><div id="data-status" role="status"></div><p id="overview-snapshot"></p><a href="./data-center.html">进入数据中心核验 →</a></details>
+        <div class="briefing-tools"><a href="#overview-index-panel">查看完整策略与筛选 ↑</a></div>
       </div>
     </div>
   </main>
-  <script src="navigation.js?v=20261118-industry1"></script>
-  <script src="overview.js?v=20261115-overview2"></script>
-</body>
+  <script src="navigation.js?v=20261129-research-nav"></script>
+  <script src="overview-progress.js?v=20261129-research-nav"></script>
+  <script src="overview-monitor.js?v=20261127-monitor1"></script>
+  <script src="echarts.min.js"></script><script src="chart-theme.js"></script><script src="flow-model.js?v=20261127-availability1"></script><script src="overview-flow.js?v=20261128-flow1"></script>
+  <script src="overview.js?v=20261129-research-nav"></script>
+<script src="workbench-ui.js?v=20261126-reading2" defer></script>
+<script src="ui-interactions.js?v=20261126-1" defer></script></body>
 </html>

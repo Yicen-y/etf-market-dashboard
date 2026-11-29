@@ -1,0 +1,79 @@
+/* ETF comparison uses the compact Prism header; content layout stays unchanged. */
+body.etf-comparison-active.dashboard-shell .shell-page-context {
+  display: none;
+}
+body.etf-comparison-active.dashboard-shell .app-topbar {
+  min-height: 54px;
+  padding: 9px 18px;
+  gap: 12px;
+}
+body.etf-comparison-active.dashboard-shell .shell-page-header {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 10px 16px;
+}
+body.etf-comparison-active.dashboard-shell .app-topbar .page-heading {
+  flex: none;
+  text-align: left;
+}
+body.etf-comparison-active.dashboard-shell .app-topbar #page-title {
+  font-size: 15px;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+body.etf-comparison-active.dashboard-shell .app-topbar .control-panel {
+  flex: 0 1 auto;
+  grid-template-columns: max-content 132px max-content 132px;
+  margin-left: auto;
+  gap: 6px 8px;
+}
+body.etf-comparison-active.dashboard-shell .app-topbar .control-panel label {
+  margin: 0;
+  white-space: nowrap;
+}
+body.etf-comparison-active.dashboard-shell .app-topbar .control-panel input {
+  width: 100%;
+  min-width: 0;
+}
+body.etf-comparison-active.dashboard-shell .app-topbar .pw-header-actions {
+  margin: 0;
+  gap: 8px;
+}
+@media (max-width: 1150px) {
+  body.etf-comparison-active.dashboard-shell .app-topbar .control-panel {
+    margin-left: 0;
+  }
+  body.etf-comparison-active.dashboard-shell .app-topbar .pw-header-actions {
+    margin-left: auto;
+  }
+}
+@media (max-width: 700px) {
+  body.etf-comparison-active.dashboard-shell .app-topbar {
+    padding: 8px 10px;
+  }
+  body.etf-comparison-active.dashboard-shell .app-topbar .page-heading {
+    flex-basis: 100%;
+  }
+  body.etf-comparison-active.dashboard-shell .app-topbar .control-panel {
+    flex: 1 0 100%;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 8px;
+  }
+  body.etf-comparison-active.dashboard-shell label[for="benchmark-date"] {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  body.etf-comparison-active.dashboard-shell #benchmark-date {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  body.etf-comparison-active.dashboard-shell label[for="end-date"] {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  body.etf-comparison-active.dashboard-shell #end-date {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}

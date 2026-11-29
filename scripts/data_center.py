@@ -16,10 +16,10 @@ from .config import STRATEGIES
 
 REGISTRY = (
     ("etf_prices", "ETF 日收盘", "etf_prices", "etf", ("主看板", "轮动总览")),
-    ("index_prices", "指数日点位", "index_prices", "index", ("三棱镜", "五年之锚", "红利研究", "股债性价比")),
+    ("index_prices", "指数日点位", "index_prices", "index", ("三棱镜", "五年之锚", "中证红利与国债", "沪深300与国债")),
     ("fund_flow", "ETF 份额与资金流", "fund_flow_etf_daily_metrics", None, ("资金流向",)),
-    ("dividends", "股票与 ETF 股息", "dividend_events", None, ("股息率", "红利研究")),
-    ("bond_value", "股债估值", None, None, ("股债性价比",)),
+    ("dividends", "历史股票与 ETF 股息（监测已退役）", "dividend_events", None, ()),
+    ("bond_value", "股债估值", None, None, ("沪深300与国债",)),
 )
 
 

@@ -105,3 +105,9 @@
 @media (max-width:1280px) { .bento-hero { flex-direction:column; } .bento-hero .control-panel { width:100%; flex-basis:auto; } }
 @media (max-width:850px) { .hero { align-items:stretch; } .control-panel { display:block; flex:0 0 auto; width:100%; min-width:0; } .control-panel label { margin-bottom:7px; } .control-panel .hint { margin-top:8px; white-space:normal; } .control-panel .refresh-button,.control-panel .guide-button { width:100%; margin-top:10px; } }
 
+
+.etf-comparison-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; }
+.etf-comparison-controls select { max-width:100%; }
+.etf-coverage-details { margin-bottom:10px; color:var(--text-secondary); font-size:13px; }
+.etf-coverage-details summary { cursor:pointer; }
+.etf-coverage-details li { margin:6px 0; line-height:1.6; }

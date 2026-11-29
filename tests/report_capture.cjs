@@ -1,0 +1,21 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
+const base=process.env.UI_BASE_URL||'http://127.0.0.1:8002';
+(async()=>{const b=await chromium.launch({channel:'chrome',headless:true});try{
+ const p=await b.newPage({viewport:{width:1000,height:700}});await p.goto(base+'/web/overview.html');
+ await p.setContent(`<header class="app-topbar"><div class="page-hero"><h1>分享测试</h1><label>观察日<input type="date" value="2026-11-27"></label><select><option selected>当前指数</option></select><button>更新数据</button></div></header><main class="dashboard-content"><p>当前指标 12.34%</p><button class="flow-member"><span>华泰柏瑞</span><b>+63.52</b><span class="reading-row-action">明细</span></button><table><tbody><tr><td><button>食品饮料</button></td><td><button>删除记录</button></td></tr></tbody></table><details id="fold"><summary>主要图表</summary><div id="fixture-chart" style="height:240px"></div><p>来源待核验</p></details><details class="ui-records"><summary>交易日明细</summary><p>RAW-OMIT</p></details><div class="hidden" style="display:none">OTHER-VIEW</div><input type="password" value="SECRET"><input class="credential-input" type="text" value="VISIBLESECRET"></main>`);
+ await p.addScriptTag({content:fs.readFileSync('web/echarts.min.js','utf8')});
+ await p.addScriptTag({content:fs.readFileSync('web/report-capture.js','utf8')});
+ await p.evaluate(()=>{const node=document.getElementById('fixture-chart');window.DashboardUI={exportCharts:()=>[{node,configure(chart){chart.setOption({animation:false,textStyle:{fontFamily:'-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif'},xAxis:{data:['2026-11-26','2026-11-27']},yAxis:{},series:[{type:'line',data:[1,2]}]});}}]};window.scrollTo(0,50);});
+ const before=await p.evaluate(()=>({open:document.getElementById('fold').open,scroll:scrollY}));
+ const result=await p.evaluate(()=>DashboardReport.capture());
+ assert.equal(result.page_id,'overview.html');assert.equal(result.title,'分享测试');
+ assert.match(result.html,/12.34%/);assert.match(result.html,/华泰柏瑞/);assert.match(result.html,/63.52/);assert.match(result.html,/食品饮料/);assert.match(result.html,/2026-11-27/);assert.match(result.html,/当前指数/);assert.match(result.html,/来源待核验/);assert.match(result.html,/data:image\/svg\+xml/);
+ for(const omitted of ['RAW-OMIT','OTHER-VIEW','SECRET','VISIBLESECRET','更新数据','删除记录'])assert(!result.html.includes(omitted),omitted);
+ assert.deepEqual(await p.evaluate(()=>({open:document.getElementById('fold').open,scroll:scrollY})),before);
+ assert.equal(await p.locator('iframe').count(),0);
+ await p.evaluate(()=>document.querySelector('.dashboard-content').setAttribute('aria-busy','true'));
+ assert.match(await p.evaluate(async()=>{try{await DashboardReport.capture();return '';}catch(e){return e.message;}}),/加载/);
+ await p.evaluate(()=>{document.querySelector('.dashboard-content').removeAttribute('aria-busy');const source=document.createElement('span');source.id='briefing-source-state';source.textContent='来源核验中';document.body.append(source);});
+ assert.match(await p.evaluate(async()=>{try{await DashboardReport.capture();return '';}catch(e){return e.message;}}),/核验来源/);
+ console.log('PASS report snapshot: folded chart, selected date/context, source note, raw/inactive/secrets/actions excluded, source state intact, loading rejection');
+}finally{await b.close();}})().catch(e=>{console.error(e);process.exit(1)});

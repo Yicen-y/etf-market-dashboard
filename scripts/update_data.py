@@ -15,7 +15,8 @@ from typing import Callable, Optional
 from .config import DATA_PATH, DATABASE_PATH, INDEX_DATA_PATH, INDEXES, INDEX_INCEPTION_DATES, INDEX_START_DATE, PRODUCT_START_DATES, PRODUCTS, START_DATE, STRATEGIES
 from .fetch_data import current_end_date, fetch_csi_total_return_history, fetch_exchange_trading_dates, fetch_index_history, fetch_index_history_etfirst, fetch_index_history_official, fetch_product_history, FetchResult, validate_fetch_result
 from .validate_data import validate_index_records, validate_records
-from .storage import activate_snapshot, commit_market_release, init_reliability_schema, market_fingerprint, read_index_records, read_records, record_observations, record_quality_issues, record_release_manifest, recover_prepared_release, publish_snapshot, save_raw_payload
+from .evidence_paths import evidence_matches
+from .storage import activate_snapshot, assert_market_commit_matches_snapshot, commit_market_release, init_reliability_schema, inspect_release, market_fingerprint, read_index_records, read_records, record_observations, record_quality_issues, record_release_failure, record_release_manifest, recover_prepared_release, publish_snapshot, save_raw_payload
 from .nontrading_candidates import is_retired_nontrading_candidate
 from .nikkei_anchor_sync import sync_nikkei_anchor
 from .prism_metrics import PRISM_FORMULA_VERSION, calculate_prism_metrics, trim_to_analysis_ready
@@ -168,8 +169,7 @@ def extend_exchange_dates_from_issuer(database: Path, exchange_dates: list[str],
         for day, code, raw_path, digest in rows:
             if datetime.strptime(day, "%Y%m%d").weekday() >= 5 or not raw_path or not digest:
                 continue
-            path = Path(raw_path)
-            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+            if evidence_matches(Path(database).parent, raw_path, digest):
                 seen.setdefault(day, set()).add(code)
     return sorted(set(exchange_dates) | {day for day, codes in seen.items() if len(codes) >= 2})
 
@@ -328,12 +328,35 @@ def _exclusive_update(data_root: Path):
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = False) -> dict:
+def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, include_nikkei: bool = True, reuse_verified_indexes: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
+    if not require_reference_verification:
+        raise ValueError("reference verification is required for formal market releases")
     with _exclusive_update(DATA_PATH.parent):
         recovery = recover_prepared_release(DATA_PATH.parent, DATABASE_PATH)
         if recovery["state"] == "BLOCKED":
             raise RuntimeError(f"pending release requires review: {recovery['reason']}")
-        return _update_dataset(path, api_key, end_date, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification)
+        if read_manifest(DATA_PATH.parent)["snapshot_id"] != "legacy":
+            diagnosis = inspect_release(DATA_PATH.parent, DATABASE_PATH)
+            if diagnosis["state"] != "CONSISTENT":
+                raise RuntimeError(f"published market is inconsistent: {diagnosis.get('reason', diagnosis['state'])}")
+        return _update_dataset(path, api_key, end_date, include_nikkei=include_nikkei, reuse_verified_indexes=reuse_verified_indexes, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification, task_id=task_id)
+
+
+def reported_source_issues(issues: list[dict]) -> list[dict]:
+    """Expose only current blocked candidates and trailing-source failures."""
+    return [{key: issue[key] for key in ("symbol", "kind", "trade_date", "issue_code")}
+            for issue in issues if issue["issue_code"] == "SOURCE_TRAILING_UNAVAILABLE"
+            or issue["issue_code"].startswith("REFERENCE_GATE_")]
+
+
+def record_unpublished_evidence(database: Path, raw_rows: list[dict], issues: list[dict]) -> None:
+    """Keep blocked candidate evidence without touching canonical prices or Manifest."""
+    if not raw_rows and not issues:
+        return
+    init_reliability_schema(database)
+    with sqlite3.connect(database) as connection:
+        record_observations(database, raw_rows, connection)
+        record_quality_issues(database, issues, connection)
 
 
 def retain_unadjudicated_history(existing_indexes: list[dict], selected_indexes: list[dict]) -> list[dict]:
@@ -370,6 +393,16 @@ def same_published_market(data_root: Path, etf_payload: dict, index_payload: dic
                                          for old, new in zip(previous, (etf_payload, index_payload))) else None
 
 
+def market_publication_id(previous_snapshot_id: str, etf_rows: list[dict], index_rows: list[dict]) -> str:
+    """Stable idempotency key for the parent version and changed market facts."""
+    facts = {
+        "previous_snapshot_id": previous_snapshot_id,
+        "etf": sorted((row["tradeDate"], row["productCode"], row["closePrice"]) for row in etf_rows),
+        "index": sorted((row["tradeDate"], row["indexCode"], row["closeValue"]) for row in index_rows),
+    }
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def legacy_h00922_recheck_dates(database: Path) -> list[str]:
     """Recheck legacy sources unless the matching issuer response is still archived."""
     with sqlite3.connect(database) as connection:
@@ -400,7 +433,9 @@ def legacy_h00922_recheck_dates(database: Path) -> list[str]:
     return [day for day, _price, source in prices if source != "CSI official HTTP" or day not in certified]
 
 
-def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = False) -> dict:
+def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, include_nikkei: bool = True, reuse_verified_indexes: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
+    if not require_reference_verification:
+        raise ValueError("reference verification is required for formal market releases")
     emit = progress or (lambda _stage: None)
     emit("FETCHING")
     batch_id = uuid.uuid4().hex
@@ -509,9 +544,15 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
     index_end = fetch_end if index_only else index_refresh_end_date(
         effective_end, existing_indexes, fetch_end, require_reference_verification)
     emit("FETCHING")
-    exchange_dates = normalize_exchange_trading_dates(
-        fetch_exchange_trading_dates(INDEX_START_DATE, index_end)
-    )
+    if reuse_verified_indexes:
+        published_indexes = read_dataset(DATA_PATH.parent, read_manifest(DATA_PATH.parent), "index")
+        if published_indexes.get("latestTradeDate", "") < index_end:
+            raise ValueError("Published indexes do not cover the requested end date")
+        exchange_dates = published_indexes["tradingCalendar"]["dates"]
+    else:
+        exchange_dates = normalize_exchange_trading_dates(
+            fetch_exchange_trading_dates(INDEX_START_DATE, index_end)
+        )
     if not exchange_dates:
         raise ValueError("交易所交易日历为空")
     if require_reference_verification:
@@ -527,6 +568,8 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
         and not is_index_date_valid_for_calendar(row["indexCode"], row["tradeDate"], exchange_date_set)
     ]
     for code in INDEXES:
+        if reuse_verified_indexes:
+            continue
         if h00922_only and code != "H00922":
             continue
         inception = INDEX_INCEPTION_DATES.get(code, INDEX_START_DATE)
@@ -782,8 +825,14 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
         # The successful re-fetch is still archived under raw/market. Do not
         # rewrite prices, canonical links, or the release pointer for the same
         # published facts. Source outages remain visible in the job result.
+        current_issues = reported_source_issues(legacy_issues)
+        if current_issues:
+            record_unpublished_evidence(DATABASE_PATH, raw_rows + index_raw_rows,
+                                        [issue for issue in legacy_issues
+                                         if issue["issue_code"] == "SOURCE_TRAILING_UNAVAILABLE"
+                                         or issue["issue_code"].startswith("REFERENCE_GATE_")])
         try:
-            nikkei_sync = sync_nikkei_anchor()
+            nikkei_sync = sync_nikkei_anchor() if include_nikkei else {}
         except Exception as exc:
             nikkei_sync = {"status": "ERROR", "message": str(exc), "error_type": type(exc).__name__}
         return {"etfCount": len(PRODUCTS), "indexCount": len(INDEXES),
@@ -794,27 +843,54 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
                 "nikkeiAnchor": nikkei_sync, "updatedAt": updated_at,
                 "snapshot_id": current_snapshot, "providerSummary": provider_summary,
                 "publicationStatus": "UNCHANGED",
-                "sourceIssues": [{"symbol": issue["symbol"], "kind": issue["kind"],
-                                  "trade_date": issue["trade_date"], "issue_code": issue["issue_code"]}
-                                 for issue in legacy_issues if issue["issue_code"] == "SOURCE_TRAILING_UNAVAILABLE"]}
+                "sourceIssues": current_issues}
+    assert_market_commit_matches_snapshot(DATABASE_PATH, output, index_output,
+                                          etf_incoming=incoming, index_incoming=index_incoming,
+                                          delete_index_keys=delete_keys)
     emit("STAGING")
-    manifest = publish_snapshot(DATA_PATH.parent, snapshot_id, output, index_output, activate=False,
-                                fetch_batch_id=batch_id, prepublish_fingerprint=fingerprint,
-                                expected_raw_count=len(raw_rows) + len(index_raw_rows),
-                                expected_canonical_count=len(expected_keys))
+    previous_snapshot_id = read_manifest(DATA_PATH.parent)["snapshot_id"]
+    publication_id = market_publication_id(previous_snapshot_id, changed_etfs, changed_indexes)
+    gate_report = {"status": "PASS", "scope": "FORMAL", "index_gate": "PASS", "etf_gate": "PASS",
+                   "reference_verification_required": True, "candidate_batch_id": batch_id,
+                   "changed_index_count": len(changed_indexes), "changed_etf_count": len(changed_etfs),
+                   "validated_at": updated_at}
+    if task_id:
+        gate_report["task_id"] = task_id
+    failure_record = {"snapshot_id": snapshot_id, "created_at": updated_at,
+                      "publication_id": publication_id, "fetch_batch_id": batch_id,
+                      "expected_previous_snapshot_id": previous_snapshot_id,
+                      "quality_gate_report": gate_report}
+    try:
+        manifest = publish_snapshot(DATA_PATH.parent, snapshot_id, output, index_output, activate=False,
+                                    fetch_batch_id=batch_id, prepublish_fingerprint=fingerprint,
+                                    expected_raw_count=len(raw_rows) + len(index_raw_rows),
+                                    expected_canonical_count=len(expected_keys),
+                                    expected_previous_snapshot_id=previous_snapshot_id,
+                                    quality_gate_report=gate_report, publication_id=publication_id)
+        record_release_manifest(DATABASE_PATH, {**manifest, "status": "staged"})
+    except Exception as error:
+        record_release_failure(DATABASE_PATH, failure_record, stage="STAGING", error=error)
+        raise
     release_record = {**manifest, "provider_summary": provider_summary, "formula_version": PRISM_FORMULA_VERSION}
     canonical_rows = [{"symbol": row["productCode"], "kind": "etf", "trade_date": row["tradeDate"], "normalized_value": row["closePrice"], "normalized_unit": "元/份", "selection_reason": "current selected source", "fact_verified": False, "quality_status": "STRUCTURE_PASS_SOURCE_UNVERIFIED", "batch_id": batch_id} for row in changed_etfs]
     canonical_rows += [{"symbol": row["indexCode"], "kind": "index", "trade_date": row["tradeDate"], "normalized_value": row["closeValue"], "normalized_unit": "index_point", "selection_reason": "validated current release", "fact_verified": False, "quality_status": "STRUCTURE_PASS_SOURCE_UNVERIFIED", "batch_id": batch_id} for row in changed_indexes]
-    commit_market_release(DATABASE_PATH, raw_rows=raw_rows + index_raw_rows, quality_rows=legacy_issues,
-                          etf_rows=incoming, index_rows=index_incoming, updated_at=updated_at,
-                          etf_sources=source_by_key, index_sources=index_source_by_key,
-                          delete_index_keys=delete_keys, canonical_rows=canonical_rows,
-                          canonical_delete_keys=[] if require_reference_verification else
-                              [(row["indexCode"], row["tradeDate"]) for row in invalid_calendar_rows],
-                          manifest=release_record)
-    emit("PREPARED")
-    activate_snapshot(DATA_PATH.parent, manifest)
-    record_release_manifest(DATABASE_PATH, release_record)
+    release_stage = "DB_COMMIT"
+    try:
+        commit_market_release(DATABASE_PATH, raw_rows=raw_rows + index_raw_rows, quality_rows=legacy_issues,
+                              etf_rows=incoming, index_rows=index_incoming, updated_at=updated_at,
+                              etf_sources=source_by_key, index_sources=index_source_by_key,
+                              delete_index_keys=delete_keys, canonical_rows=canonical_rows,
+                              canonical_delete_keys=[] if require_reference_verification else
+                                  [(row["indexCode"], row["tradeDate"]) for row in invalid_calendar_rows],
+                              manifest=release_record)
+        emit("PREPARED")
+        release_stage = "MANIFEST_ACTIVATION"
+        activate_snapshot(DATA_PATH.parent, manifest)
+        release_stage = "COMPLETION_RECORD"
+        record_release_manifest(DATABASE_PATH, release_record)
+    except Exception as error:
+        record_release_failure(DATABASE_PATH, release_record, stage=release_stage, error=error)
+        raise
     issue_resolution = None
     if require_reference_verification:
         try:
@@ -826,7 +902,7 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
             issue_resolution = {"status": "ERROR", "error_type": type(error).__name__}
     emit("PUBLISHED")
     try:
-        nikkei_sync = sync_nikkei_anchor()
+        nikkei_sync = sync_nikkei_anchor() if include_nikkei else {}
     except Exception as exc:
         # The temporary overseas series must not block publication of the
         # project's existing ETF and CSI index snapshot.
@@ -837,20 +913,53 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
             "requestedEndDate": requested_end, "effectiveEndDate": effective_end,
             "nikkeiAnchor": nikkei_sync,
             "updatedAt": updated_at, "snapshot_id": manifest["snapshot_id"], "providerSummary": provider_summary,
-            "publicationStatus": "PUBLISHED", "qualityIssueResolution": issue_resolution}
+            "publicationStatus": "PUBLISHED", "qualityIssueResolution": issue_resolution,
+            "sourceIssues": reported_source_issues(legacy_issues)}
 
 
-if __name__ == "__main__":
+def main(argv=None) -> None:
+    from .jobs import claim_job, record_dataset_rows, set_job
+    from .update_orchestration import market_results
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--h00922-only", action="store_true", help="Backfill H00922 from AkShare without refreshing other series")
     parser.add_argument("--index-only", action="store_true", help="Refresh verified index component while ETF feed lags")
     parser.add_argument("--end-date", help="Requested last date, YYYYMMDD")
-    parser.add_argument("--require-reference-verification", action="store_true", help="Block new or changed index points without matching reference evidence")
-    args = parser.parse_args()
-    if args.index_only and not args.require_reference_verification:
-        parser.error("--index-only requires --require-reference-verification")
-    print(update_dataset(api_key=args.api_key, end_date=args.end_date, h00922_only=args.h00922_only,
-                         index_only=args.index_only,
-                         require_reference_verification=args.require_reference_verification))
+    parser.add_argument("--require-reference-verification", action="store_true", help="Compatibility flag; formal releases always require reference verification")
+    args = parser.parse_args(argv)
+    window = (datetime.strptime(args.end_date, "%Y%m%d").date().isoformat() if args.end_date
+              else datetime.now().date().isoformat())
+    job, created = claim_job(DATA_PATH.parent, "index_prices" if args.index_only else "market_prices",
+                             window, "market_cli", reuse_success=False)
+    if not created:
+        raise SystemExit("market update already active for this window")
+    task_id = job["job_id"]
+    set_job(DATA_PATH.parent, task_id, state="RUNNING", stage="FETCHING")
+    try:
+        result = update_dataset(api_key=args.api_key, end_date=args.end_date,
+                                h00922_only=args.h00922_only, index_only=args.index_only,
+                                require_reference_verification=True, task_id=task_id)
+        rows = market_results(result)
+        if args.index_only:
+            rows = [row for row in rows if row["dataset_id"] == "index_prices"]
+        record_dataset_rows(DATA_PATH.parent, task_id, rows)
+        partial = any(row["state"] == "PARTIAL" for row in rows)
+        failed = any(row["state"] == "FAILED" for row in rows)
+        set_job(DATA_PATH.parent, task_id, state="FAILED" if failed else
+                "PARTIAL" if partial else "SUCCEEDED",
+                stage="RECONCILIATION_REQUIRED" if failed else
+                      "PUBLISHED_WITH_PARTIAL_FAILURE" if partial else
+                      "UNCHANGED" if result.get("publicationStatus") == "UNCHANGED" else "PUBLISHED",
+                snapshot_id=result.get("snapshot_id"),
+                publication_status=result.get("publicationStatus"))
+        print({**result, "task_id": task_id})
+    except Exception as error:
+        set_job(DATA_PATH.parent, task_id, state="FAILED", stage="INTERRUPTED",
+                error=type(error).__name__)
+        raise
+
+
+if __name__ == "__main__":
+    main()
 

@@ -1,7 +1,8 @@
 """Collect and independently verify SW2021 level-one index history.
 
-Wind snapshots are supplied by Codex after a real MCP call. This module never
-pretends that the deployed FastAPI process has access to the Codex MCP session.
+Wind snapshots come from real MCP/CLI calls and retain their raw receipts.
+sw2021_wind_incremental can call the installed CLI from the deployed process;
+this module also continues to support audited offline snapshot imports.
 """
 from __future__ import annotations
 
@@ -78,12 +79,15 @@ CREATE TABLE IF NOT EXISTS sw2021_wind_batches (
 CREATE TABLE IF NOT EXISTS sw2021_wind_daily (
  index_code TEXT NOT NULL, trade_date TEXT NOT NULL, close REAL NOT NULL,
  batch_id TEXT NOT NULL, fetched_at TEXT NOT NULL,
+ open REAL, high REAL, low REAL, volume_raw REAL, amount_raw REAL,
+ quality_status TEXT NOT NULL DEFAULT 'PENDING',
  PRIMARY KEY(index_code,trade_date)
 );
 CREATE TABLE IF NOT EXISTS sw2021_wind_revisions (
  revision_id INTEGER PRIMARY KEY, index_code TEXT NOT NULL, trade_date TEXT NOT NULL,
  old_close REAL NOT NULL, new_close REAL NOT NULL, old_batch_id TEXT NOT NULL,
- new_batch_id TEXT NOT NULL, detected_at TEXT NOT NULL
+ new_batch_id TEXT NOT NULL, detected_at TEXT NOT NULL,
+ old_json TEXT, new_json TEXT
 );
 CREATE TABLE IF NOT EXISTS sw2021_verification (
  index_code TEXT NOT NULL, trade_date TEXT NOT NULL, ak_close REAL,
@@ -98,6 +102,34 @@ CREATE VIEW IF NOT EXISTS sw2021_approved_daily AS
  WHERE d.quality_status='QC_PASSED' AND v.status='VERIFIED'
  AND v.ak_batch_id=d.batch_id;
 CREATE INDEX IF NOT EXISTS ix_sw2021_verify_status ON sw2021_verification(index_code,status);
+"""
+
+COMPLETE_VIEW = """
+CREATE VIEW IF NOT EXISTS sw2021_complete_daily AS
+SELECT d.index_code,d.trade_date,d.open,d.high,d.low,d.close,d.volume,d.amount,
+ d.source,d.batch_id,d.quality_status,
+ CASE WHEN v.status='VERIFIED' AND v.ak_batch_id=d.batch_id THEN 'VERIFIED'
+      ELSE 'UNVERIFIED' END AS release_status,
+ CASE WHEN d.trade_date<'2021-12-13' THEN 'PRE_SW2021_REVIEW'
+      ELSE 'SW2021_PERIOD' END AS classification_status,
+ 'AKShare reported values; volume/amount units inferred' AS volume_amount_unit
+FROM sw2021_daily d LEFT JOIN sw2021_verification v
+ ON d.index_code=v.index_code AND d.trade_date=v.trade_date
+WHERE d.quality_status='QC_PASSED'
+UNION ALL
+SELECT w.index_code,w.trade_date,w.open,w.high,w.low,w.close,w.volume_raw,w.amount_raw,
+ 'Wind MCP:get_index_kline' AS source,w.batch_id,w.quality_status,
+ 'WIND_ONLY' AS release_status,
+ CASE WHEN w.index_code IN ('801960','801970','801980') AND w.trade_date<'2021-12-13'
+      THEN 'RETROSPECTIVE_ONLY'
+      WHEN w.trade_date<'2021-12-13' THEN 'PRE_SW2021_REVIEW'
+      ELSE 'SW2021_PERIOD' END AS classification_status,
+ 'Wind raw VOLUME (unit unspecified) / TURNOVER (yuan)' AS volume_amount_unit
+FROM sw2021_wind_daily w
+WHERE w.quality_status='QC_PASSED'
+ AND NOT EXISTS (SELECT 1 FROM sw2021_daily d
+                 WHERE d.index_code=w.index_code AND d.trade_date=w.trade_date
+                   AND d.quality_status='QC_PASSED');
 """
 
 
@@ -121,6 +153,20 @@ def migrate(path: Path = DATABASE_PATH) -> None:
     init_reliability_schema(path)
     with connect(path) as db:
         db.executescript(SCHEMA)
+        wind_columns = {row[1] for row in db.execute("PRAGMA table_info(sw2021_wind_daily)")}
+        for name in ("open", "high", "low", "volume_raw", "amount_raw"):
+            if name not in wind_columns:
+                db.execute(f"ALTER TABLE sw2021_wind_daily ADD COLUMN {name} REAL")
+        if "quality_status" not in wind_columns:
+            db.execute("ALTER TABLE sw2021_wind_daily ADD COLUMN quality_status TEXT NOT NULL DEFAULT 'PENDING'")
+        revision_columns = {row[1] for row in db.execute("PRAGMA table_info(sw2021_wind_revisions)")}
+        for name in ("old_json", "new_json"):
+            if name not in revision_columns:
+                db.execute(f"ALTER TABLE sw2021_wind_revisions ADD COLUMN {name} TEXT")
+        current_view = db.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='sw2021_complete_daily'").fetchone()
+        if current_view and "AND d.quality_status='QC_PASSED')" not in current_view[0]:
+            db.execute('DROP VIEW sw2021_complete_daily')
+        db.executescript(COMPLETE_VIEW)
         db.executemany("""INSERT INTO sw2021_indices VALUES (?,?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(index_code) DO UPDATE SET name=excluded.name,
           classification_version=excluded.classification_version,
@@ -143,6 +189,11 @@ def migrate(path: Path = DATABASE_PATH) -> None:
             ("AKShare:index_hist_sw", "成交量", "volume", "reported value; 亿股 inferred", "as returned", "2019-01-02 801050 cross-source ratio ≈1e8; publisher unit unconfirmed"),
             ("AKShare:index_hist_sw", "成交额", "amount", "reported value; 亿元 inferred", "as returned", "2019-01-02 801050 cross-source ratio ≈1e8; publisher unit unconfirmed"),
             ("Wind MCP:get_index_kline", "MATCH", "close", "index points", "as returned", "801050 2019-01-02 and 2026-11-09 same-day AKShare close match"),
+            ("Wind MCP:get_index_kline", "OPEN", "open", "index points", "as returned", "Wind K-line column"),
+            ("Wind MCP:get_index_kline", "HIGH", "high", "index points", "as returned", "Wind K-line column"),
+            ("Wind MCP:get_index_kline", "LOW", "low", "index points", "as returned", "Wind K-line column"),
+            ("Wind MCP:get_index_kline", "VOLUME", "volume_raw", "unit unspecified", "as returned", "Wind K-line response has no VOLUME unit metadata"),
+            ("Wind MCP:get_index_kline", "TURNOVER", "amount_raw", "yuan", "as returned", "Wind K-line response unit metadata"),
         ])
 
 
@@ -347,8 +398,8 @@ def incremental_start(path: Path, code: str, overlap_days: int = 30) -> date:
     return max(START, date.fromisoformat(row[0]) - timedelta(days=overlap_days)) if row and row[0] else START
 
 
-def parse_wind_snapshot(raw: bytes, code: str, start: date, end: date) -> list[tuple[str, float]]:
-    """Accept the actual Codex Wind MCP/CLI envelope; MATCH is its close field."""
+def _wind_data(raw: bytes) -> dict:
+    """Unwrap the actual Codex Wind MCP/CLI envelope."""
     envelope = json.loads(raw)
     if envelope.get("ok") is False or envelope.get("isError"):
         raise ValueError(f"Wind MCP error: {envelope.get('code')} {envelope.get('message')}")
@@ -361,6 +412,12 @@ def parse_wind_snapshot(raw: bytes, code: str, start: date, end: date) -> list[t
     data = payload.get("data") or {}
     if isinstance(data.get("data"), list):
         data = data["data"][0]
+    return data
+
+
+def parse_wind_snapshot(raw: bytes, code: str, start: date, end: date) -> list[tuple[str, float]]:
+    """Read Wind MATCH as the close field for independent comparison."""
+    data = _wind_data(raw)
     columns = [column["name"] for column in data.get("columns", [])]
     if "TIME" not in columns or "MATCH" not in columns:
         raise ValueError(f"Wind TIME/MATCH fields missing: {columns}")
@@ -384,8 +441,47 @@ def parse_wind_snapshot(raw: bytes, code: str, start: date, end: date) -> list[t
     return result
 
 
+def parse_wind_bars(raw: bytes, code: str, start: date, end: date) -> list[dict]:
+    data = _wind_data(raw)
+    columns = [column["name"] for column in data.get("columns", [])]
+    required = {"TIME", "OPEN", "MATCH", "HIGH", "LOW"}
+    if required - set(columns):
+        raise ValueError(f"Wind OHLC fields missing: {sorted(required - set(columns))}")
+    positions = {name: columns.index(name) for name in required}
+    for optional in ("VOLUME", "TURNOVER"):
+        if optional in columns:
+            positions[optional] = columns.index(optional)
+    rows = []
+    seen = set()
+    for record in data.get("rows", []):
+        day = str(record[positions["TIME"]])[:10]
+        if not start.isoformat() <= day <= end.isoformat():
+            raise ValueError(f"Wind out-of-range date: {day}")
+        if day in seen:
+            raise ValueError(f"Wind duplicate date: {day}")
+        seen.add(day)
+        def number(field):
+            position = positions.get(field)
+            value = record[position] if position is not None else None
+            return None if value in (None, "") else float(value)
+        rows.append({"trade_date": day, "open": number("OPEN"),
+                     "high": number("HIGH"), "low": number("LOW"),
+                     "close": number("MATCH"), "volume_raw": number("VOLUME"),
+                     "amount_raw": number("TURNOVER")})
+    if not rows:
+        raise ValueError(f"Wind empty history for {code}")
+    rows.sort(key=lambda row: row["trade_date"])
+    previous = None
+    for row in rows:
+        status, _ = qc_status({**row, "volume": row["volume_raw"], "amount": row["amount_raw"]}, previous)
+        row["quality_status"] = status
+        previous = row["close"] if row["close"] and math.isfinite(row["close"]) else previous
+    return rows
+
+
 def import_wind(code: str, wind_code: str, file: Path, path: Path = DATABASE_PATH,
-                *, start: date = START, end: date | None = None) -> dict:
+                *, start: date = START, end: date | None = None,
+                include_dates: set[str] | None = None) -> dict:
     if code not in INDUSTRIES:
         raise ValueError(f"Unknown SW2021 code: {code}")
     if wind_code != code + ".SI":
@@ -401,7 +497,11 @@ def import_wind(code: str, wind_code: str, file: Path, path: Path = DATABASE_PAT
     if not target.exists():
         target.write_bytes(raw)
     try:
-        rows = parse_wind_snapshot(raw, code, start, end)
+        rows = parse_wind_bars(raw, code, start, end)
+        if include_dates is not None:
+            rows = [row for row in rows if row['trade_date'] in include_dates]
+            if not rows:
+                raise ValueError(f'Wind empty history for {code} in missing dates')
     except Exception as exc:
         with connect(path) as db:
             db.execute("""INSERT INTO sw2021_wind_batches
@@ -412,6 +512,14 @@ def import_wind(code: str, wind_code: str, file: Path, path: Path = DATABASE_PAT
                f"{type(exc).__name__}: {exc}", str(target), digest))
         raise
     with connect(path) as db:
+        previous = db.execute("SELECT close FROM sw2021_wind_daily WHERE index_code=? AND trade_date<? ORDER BY trade_date DESC LIMIT 1",
+                              (code, rows[0]["trade_date"])).fetchone()
+    if previous:
+        first = rows[0]
+        status, _ = qc_status({**first, "volume": first["volume_raw"],
+                               "amount": first["amount_raw"]}, previous[0])
+        first["quality_status"] = status
+    with connect(path) as db:
         existing = db.execute("SELECT wind_code FROM sw2021_indices WHERE index_code=?", (code,)).fetchone()
         if existing[0] and existing[0] != wind_code:
             raise ValueError(f"Wind identity changed: {existing[0]} -> {wind_code}")
@@ -421,24 +529,36 @@ def import_wind(code: str, wind_code: str, file: Path, path: Path = DATABASE_PAT
           VALUES (?,?,?,?,?,?,'COMPLETED',?,?,?)
           ON CONFLICT(batch_id) DO UPDATE SET status='COMPLETED',error=NULL,row_count=excluded.row_count""",
           (batch, code, wind_code, start.isoformat(), end.isoformat(), fetched, str(target), digest, len(rows)))
-        for day, close in rows:
-            old = db.execute("SELECT close,batch_id FROM sw2021_wind_daily WHERE index_code=? AND trade_date=?",
+        for row in rows:
+            day, close = row["trade_date"], row["close"]
+            old = db.execute("SELECT * FROM sw2021_wind_daily WHERE index_code=? AND trade_date=?",
                              (code, day)).fetchone()
-            if old and old["close"] == close:
+            fields = ("open", "high", "low", "close", "volume_raw", "amount_raw", "quality_status")
+            if old and all(old[field] == row[field] for field in fields):
                 continue
-            if old:
+            if old and old["quality_status"] != "PENDING":
                 db.execute("""INSERT INTO sw2021_wind_revisions
-                  (index_code,trade_date,old_close,new_close,old_batch_id,new_batch_id,detected_at)
-                  VALUES (?,?,?,?,?,?,?)""",
-                  (code, day, old["close"], close, old["batch_id"], batch, fetched))
+                  (index_code,trade_date,old_close,new_close,old_batch_id,new_batch_id,
+                   detected_at,old_json,new_json) VALUES (?,?,?,?,?,?,?,?,?)""",
+                  (code, day, old["close"], close, old["batch_id"], batch, fetched,
+                   json.dumps({field: old[field] for field in fields}),
+                   json.dumps({field: row[field] for field in fields})))
+            if old and old["close"] != close:
                 db.execute("UPDATE sw2021_verification SET status='STALE',reason='Wind source revision requires re-verification' WHERE index_code=? AND trade_date=?",
                            (code, day))
-            db.execute("""INSERT INTO sw2021_wind_daily VALUES (?,?,?,?,?)
-              ON CONFLICT(index_code,trade_date) DO UPDATE SET close=excluded.close,
-              batch_id=excluded.batch_id,fetched_at=excluded.fetched_at""",
-              (code, day, close, batch, fetched))
+            db.execute("""INSERT INTO sw2021_wind_daily
+              (index_code,trade_date,close,batch_id,fetched_at,open,high,low,
+               volume_raw,amount_raw,quality_status) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(index_code,trade_date) DO UPDATE SET
+              close=excluded.close,batch_id=excluded.batch_id,fetched_at=excluded.fetched_at,
+              open=excluded.open,high=excluded.high,low=excluded.low,
+              volume_raw=excluded.volume_raw,amount_raw=excluded.amount_raw,
+              quality_status=excluded.quality_status""",
+              (code, day, close, batch, fetched, row["open"], row["high"], row["low"],
+               row["volume_raw"], row["amount_raw"], row["quality_status"]))
     return {"code": code, "wind_code": wind_code, "batch_id": batch,
-            "start": rows[0][0], "end": rows[-1][0], "rows": len(rows)}
+            "start": rows[0]["trade_date"], "end": rows[-1]["trade_date"],
+            "rows": len(rows), "qc_passed": sum(row["quality_status"] == "QC_PASSED" for row in rows)}
 
 
 def verify_code(code: str, path: Path = DATABASE_PATH, *, threshold: Decimal = Decimal("0.0001")) -> dict:
@@ -460,6 +580,8 @@ def verify_code(code: str, path: Path = DATABASE_PATH, *, threshold: Decimal = D
                     status, reason = "AK_MISSING", "Wind has a date absent from AKShare"
             elif reference is None:
                 status, reason = "WIND_MISSING", "AKShare has a date absent from Wind snapshot"
+            elif reference["quality_status"] != "QC_PASSED":
+                status, reason = "WIND_QC_BLOCKED", f"Wind local QC: {reference['quality_status']}"
             elif local["quality_status"] != "QC_PASSED":
                 status, reason = "QC_BLOCKED", f"AKShare local QC: {local['quality_status']}"
             else:
@@ -498,9 +620,14 @@ def build_report(path: Path = DATABASE_PATH, *, start: date = START,
                                                               (code, start.isoformat(), end.isoformat()))}
             wind = {row["trade_date"]: row for row in db.execute("SELECT * FROM sw2021_wind_daily WHERE index_code=? AND trade_date BETWEEN ? AND ?",
                                                              (code, start.isoformat(), end.isoformat()))}
+            complete = {row["trade_date"]: row for row in db.execute("SELECT * FROM sw2021_complete_daily WHERE index_code=? AND trade_date BETWEEN ? AND ?",
+                                                                 (code, start.isoformat(), end.isoformat()))}
             verified = {row["trade_date"]: row for row in db.execute("SELECT * FROM sw2021_verification WHERE index_code=? AND trade_date BETWEEN ? AND ?",
                                                                  (code, start.isoformat(), end.isoformat()))}
-            missing = [day for day in calendar if day not in daily]
+            ak_missing = [day for day in calendar if day not in daily]
+            ak_missing_set = set(ak_missing)
+            missing = [day for day in calendar if day not in complete]
+            wind_filled = [day for day in calendar if day in complete and complete[day]["release_status"] == "WIND_ONLY"]
             longest = streak = 0
             missing_set = set(missing)
             for day in calendar:
@@ -513,15 +640,19 @@ def build_report(path: Path = DATABASE_PATH, *, start: date = START,
             qc_failed = sum(v["quality_status"] == "FAILED" for v in daily.values())
             qc_review = sum(v["quality_status"] == "REVIEW" for v in daily.values())
             failed_fetch = db.execute("SELECT error FROM sw2021_fetch_batches WHERE index_code=? AND status='FAILED' ORDER BY started_at DESC LIMIT 1", (code,)).fetchone()
-            status = ("FAILED" if not daily else "CONFLICT" if conflicts else
-                      "PARTIAL" if missing or qc_failed or qc_review or passed != len(daily) else "VERIFIED")
-            fetch_status = "FAILED" if not daily else "PARTIAL" if missing else "FETCHED"
+            status = ("FAILED" if not complete else "CONFLICT" if conflicts else
+                      "PARTIAL" if missing or wind_filled or qc_failed or qc_review or passed != len(daily) else "VERIFIED")
+            fetch_status = "FAILED" if not daily else "PARTIAL" if ak_missing else "FETCHED"
             item = {"code": code, "name": name, "start": min(daily) if daily else None,
                     "end": max(daily) if daily else None, "ak_rows": len(daily),
                     "wind_rows": len(wind), "common_rows": len(common), "verified_rows": passed,
+                    "complete_rows": len(complete),
+                    "ak_missing_trading_days": len(ak_missing),
+                    "wind_filled_days": len(wind_filled),
                     "missing_trading_days": len(missing), "max_consecutive_missing": longest,
-                    "prelaunch_backfill_only": sum(code in NEW_SW2021_CODES and day < SW2021_INDEX_LAUNCH for day in missing),
+                    "prelaunch_backfill_only": sum(code in NEW_SW2021_CODES and day < SW2021_INDEX_LAUNCH for day in wind_filled),
                     "calendar_coverage": round(len(set(daily) & set(calendar)) / len(calendar), 6),
+                    "complete_coverage": round(len(set(complete) & set(calendar)) / len(calendar), 6),
                     "wind_coverage": round(len(common) / len(daily), 6) if daily else 0,
                     "verified_coverage": round(passed / len(daily), 6) if daily else 0,
                     "max_absolute_error": max((v["absolute_error"] for v in differences), default=None),
@@ -532,28 +663,30 @@ def build_report(path: Path = DATABASE_PATH, *, start: date = START,
                     "last_fetch_error": failed_fetch[0] if failed_fetch else None,
                     "historical_backfill_before": SW2021_INDEX_LAUNCH}
             industries.append(item)
-            for day in missing:
+            for day in ak_missing:
                 prelaunch = code in NEW_SW2021_CODES and day < SW2021_INDEX_LAUNCH
+                filled = day in wind_filled
                 anomalies.append({"code": code, "trade_date": day,
-                                  "type": "HISTORICAL_BACKFILL_ONLY" if prelaunch else "AK_MISSING",
+                                  "type": "HISTORICAL_BACKFILL_ONLY" if prelaunch and filled else "WIND_ONLY" if filled else "AK_MISSING",
                                   "ak_close": None, "wind_close": wind[day]["close"] if day in wind else None,
                                   "absolute_error": None, "relative_error": None,
-                                  "reason": "Wind pre-launch backfill; AKShare series begins 2021-12-13" if prelaunch else "A-share trading day absent from AKShare history",
-                                  "resolved": False, "allow_business_use": False})
+                                  "reason": "Wind pre-launch backfill; not contemporaneously available under SW2021" if prelaunch and filled else "AKShare gap filled with Wind; single-source observation" if filled else "A-share trading day absent from both usable sources",
+                                  "gap_filled": filled, "resolved": False, "allow_business_use": False})
             for day, row in verified.items():
-                if row["status"] == "VERIFIED" or day in missing_set:
+                if row["status"] == "VERIFIED" or day in ak_missing_set:
                     continue
                 anomalies.append({"code": code, "trade_date": day, "type": row["status"],
                                   "ak_close": row["ak_close"], "wind_close": row["wind_close"],
                                   "absolute_error": row["absolute_error"], "relative_error": row["relative_error"],
-                                  "reason": row["reason"], "resolved": False, "allow_business_use": False})
+                                  "reason": row["reason"], "gap_filled": False,
+                                  "resolved": False, "allow_business_use": False})
             for day, row in daily.items():
                 if row["quality_status"] != "QC_PASSED" and day not in verified:
                     anomalies.append({"code": code, "trade_date": day, "type": row["quality_status"],
                                       "ak_close": row["close"], "wind_close": None,
                                       "absolute_error": None, "relative_error": None,
                                       "reason": "Local OHLC/turnover QC or large-jump review",
-                                      "resolved": False, "allow_business_use": False})
+                                      "gap_filled": False, "resolved": False, "allow_business_use": False})
         total = {"target_indices": len(INDUSTRIES),
                  "ak_collected": sum(x["ak_rows"] > 0 for x in industries),
                  "qc_passed_indices": sum(x["ak_rows"] > 0 and not x["qc_failed"] and not x["qc_review"] for x in industries),
@@ -563,6 +696,9 @@ def build_report(path: Path = DATABASE_PATH, *, start: date = START,
                  "wind_unverified": sum(x["verification_status"] == "WIND_UNAVAILABLE" for x in industries),
                  "ak_rows": sum(x["ak_rows"] for x in industries),
                  "wind_common_rows": sum(x["common_rows"] for x in industries),
+                 "complete_rows": sum(x["complete_rows"] for x in industries),
+                 "ak_missing_trading_days": sum(x["ak_missing_trading_days"] for x in industries),
+                 "wind_filled_days": sum(x["wind_filled_days"] for x in industries),
                  "missing_trading_days": sum(x["missing_trading_days"] for x in industries),
                  "historical_backfill_only": sum(x["prelaunch_backfill_only"] for x in industries),
                  "conflict_rows": sum(x["conflicts"] for x in industries),
@@ -583,25 +719,25 @@ def write_report(report: dict, output: Path) -> tuple[Path, Path, Path]:
     exceptions_path = output.with_name(output.name + "-anomalies.csv")
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     columns = ("code", "trade_date", "type", "ak_close", "wind_close",
-               "absolute_error", "relative_error", "reason", "resolved", "allow_business_use")
+               "absolute_error", "relative_error", "reason", "gap_filled", "resolved", "allow_business_use")
     with exceptions_path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
         writer.writeheader()
         writer.writerows(report["anomalies"])
     lines = ["# 申万2021版31行业数据验收", "",
              f"数据区间：{report['range']['start']} ~ {report['range']['end']}", "",
-             "| 行业 | 代码 | AK起始 | AK结束 | AK条数 | 缺失交易日 | 日历覆盖率 | 采集状态 | Wind共同日期 | 共同日核验率 | 最大相对误差 | 超限 | 核验状态 |",
-             "|---|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|"]
+             "| 行业 | 代码 | AK起始 | AK结束 | AK条数 | AK缺口 | Wind补值 | 剩余缺口 | 完整覆盖率 | 采集状态 | Wind共同日期 | 共同日核验率 | 最大相对误差 | 超限 | 核验状态 |",
+             "|---|---|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---|"]
     for item in report["industries"]:
-        lines.append(f"| {item['name']} | {item['code']} | {item['start'] or '—'} | {item['end'] or '—'} | {item['ak_rows']} | {item['missing_trading_days']} | {item['calendar_coverage']:.2%} | {item['fetch_status']} | {item['common_rows']} | {item['verified_coverage']:.2%} | {item['max_relative_error'] if item['max_relative_error'] is not None else '—'} | {item['conflicts']} | {item['verification_status']} |")
+        lines.append(f"| {item['name']} | {item['code']} | {item['start'] or '—'} | {item['end'] or '—'} | {item['ak_rows']} | {item['ak_missing_trading_days']} | {item['wind_filled_days']} | {item['missing_trading_days']} | {item['complete_coverage']:.2%} | {item['fetch_status']} | {item['common_rows']} | {item['verified_coverage']:.2%} | {item['max_relative_error'] if item['max_relative_error'] is not None else '—'} | {item['conflicts']} | {item['verification_status']} |")
     exceptions = Counter(item["type"] for item in report["anomalies"])
     totals = report["totals"]
     database_status = "PASS" if totals["ak_collected"] == totals["target_indices"] else "PARTIAL"
-    quality_status = "PASS" if totals["qc_passed_indices"] == totals["target_indices"] and not totals["missing_trading_days"] else "PARTIAL"
+    quality_status = "PASS" if totals["qc_passed_indices"] == totals["target_indices"] and not totals["missing_trading_days"] and not totals["wind_filled_days"] else "PARTIAL"
     wind_status = "PASS" if totals["wind_fully_verified"] == totals["target_indices"] else "PARTIAL" if totals["wind_queried"] else "FAIL"
     lines.extend(["", "## 验收汇总", "", "```json", json.dumps(report["totals"], ensure_ascii=False, indent=2), "```", "",
                   f"数据库写入状态：{database_status}；数据质量状态：{quality_status}；Wind 核验状态：{wind_status}。", "",
-                  "后续行业轮动数据准入：PARTIAL，仅 `sw2021_approved_daily` 中通过的逐日记录可作为候选；全区间缺口和历史分类可用性尚未解决。", "",
+                  "后续行业轮动数据准入：PARTIAL，`sw2021_complete_daily` 已按来源补齐日期，但 Wind 单源记录不等于独立核验通过；默认严格准入仍使用 `sw2021_approved_daily`。历史分类可用性仍需审查。", "",
                   "## 异常记录", "", f"类型计数：{json.dumps(exceptions, ensure_ascii=False)}", "",
                   f"逐项原始值与原因详见 `{exceptions_path.name}`，结构化记录见 `{json_path.name}` 的 anomalies 数组。所有未解决异常均禁止业务使用。", "",
                   "2021版切换前的序列可能为旧分类或回溯值；不能当作当时已发布的 SW2021 实时信号。", ""])

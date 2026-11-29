@@ -54,6 +54,7 @@ def test_legacy_success_shows_published_summary_without_inventing_dataset_detail
 def test_http_partial_job_exposes_affected_dataset_without_secret(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(server, "run_daily", lambda **kwargs: {"through": "20261118", "indexes": {}})
+    monkeypatch.setattr(server, "run_supplemental", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(server, "update_dataset", lambda progress, **kwargs: {
         "snapshot_id": "published-v2", "etfLatestTradeDate": "20261113",
         "indexLatestTradeDate": "20261113",

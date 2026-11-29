@@ -9,6 +9,7 @@ python-multipart>=0.0.20,<1
 keyring>=25,<26
 requests>=2.32,<3
 pypdf>=6,<7
+playwright==1.60.0
 
 # Test dependencies
 pytest>=8.4,<9

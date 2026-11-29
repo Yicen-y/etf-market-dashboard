@@ -5,20 +5,24 @@ import threading
 import hashlib
 import json
 import os
+from time import monotonic
 from datetime import datetime, date
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from scripts.page_exports import router as page_exports_router, start_cleanup_worker
 from scripts.rotation_overview import build_overview
 from scripts.index_view import project_index_view
 from scripts.config import DATA_ROOT, DATA_PATH, INDEX_DATA_PATH
 from scripts.update_data import update_dataset
 from scripts.daily_verified import run_daily
+from scripts.update_orchestration import market_failure_results, market_results, run_supplemental
 from scripts.fund_flow.api import router as fund_flow_router
 from scripts.dividend.api import build_router as build_dividend_router
 from scripts.dividend.research_api import router as dividend_research_router
@@ -29,20 +33,30 @@ from scripts.wind_credentials import get_authorization
 from scripts import credential_settings
 from scripts.ifind import fetch_index_history as fetch_ifind_index_history
 from scripts.industry_rotation import catalog as industry_rotation_catalog, prism as industry_rotation_prism
+from scripts.industry_strength import overview as industry_strength_overview, series as industry_strength_series
+from scripts.industry_strength import cross_section as industry_strength_cross_section
+from scripts.industry_strength_release import top3 as industry_top3, refresh as refresh_strength_release
+from scripts.sw2021_admission import (queue as sw_admission_queue, preview as sw_admission_preview,
+                                      review as sw_admission_review, batch_preview as sw_batch_preview,
+                                      batch_review as sw_batch_review)
+from scripts.nasdaq_premium_view import load as nasdaq_premium_load
 from scripts.snapshot import read_manifest, read_dataset
-from scripts.storage import corroborating_raw_matches, recover_prepared_release
+from scripts.storage import corroborating_raw_matches, inspect_release, recover_prepared_release
+from scripts.release_read_guard import guard_market_read
 from scripts.data_center import build_data_center
 from scripts.data_center_detail import read_index_detail
 from scripts.index_verification import read_data_center_verification
 from scripts.source_approvals import record_approval
 from scripts.etf_corroboration import fetch_htbr_closes
-from scripts.jobs import claim_job, get_job, get_job_detail, heartbeat_job, recent_jobs, record_dataset_result, set_job
+from scripts.jobs import claim_job, get_job, get_job_detail, heartbeat_job, recent_jobs, record_dataset_result, record_dataset_rows, set_job
 import sqlite3
 from functools import lru_cache
 from scripts.snapshot import resolve_file
 
 
 ROOT = Path(__file__).resolve().parent
+NASDAQ_SKILL_DASHBOARD = (ROOT / ".agents" / "skills" / "@indiv-wangjingboge"
+                          / "wj-nasdaq-etf-premium-monitor" / "out" / "data.json")
 
 
 @asynccontextmanager
@@ -51,13 +65,16 @@ async def lifespan(_app: FastAPI):
     try:
         with _exclusive_update(DATA_ROOT):
             recover_prepared_release(DATA_ROOT, DATABASE_PATH)
+            _app.state.market_release_diagnostic = inspect_release(DATA_ROOT, DATABASE_PATH)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-        pass  # /api/ready reports an unresolved prepared release.
+        _app.state.market_release_diagnostic = {"state": "BLOCKED", "active_snapshot_id": None}
+    start_cleanup_worker()
     yield
 
 
 app = FastAPI(title="ETF Market Dashboard Local Data Service", lifespan=lifespan)
 app.mount("/web", StaticFiles(directory=ROOT / "web", html=True), name="web")
+app.include_router(page_exports_router)
 app.include_router(fund_flow_router)
 app.include_router(build_dividend_router(DATABASE_PATH))
 app.include_router(dividend_research_router)
@@ -70,6 +87,24 @@ status = {"state": "idle", "message": "尚未刷新", "updatedAt": None, "summar
 def _local_admin(request: Request) -> None:
     if request.client is None or request.client.host not in {"127.0.0.1", "::1", "testclient"}:
         raise HTTPException(status_code=403, detail="management endpoint requires local access")
+    host_header = request.headers.get("host")
+    host = request.url.hostname
+    if not host_header:
+        raise HTTPException(status_code=403, detail="management endpoint requires local access")
+    if host not in {"127.0.0.1", "::1", "localhost"} and not (
+        request.client.host == "testclient" and host == "testserver"
+    ):
+        raise HTTPException(status_code=403, detail="management endpoint requires local access")
+    expected_origin = f"{request.url.scheme}://{host_header}"
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    fetch_site = request.headers.get("sec-fetch-site")
+    if (origin is not None and origin != expected_origin) or fetch_site not in (None, "same-origin", "none"):
+        raise HTTPException(status_code=403, detail="management endpoint requires local access")
+    if referer:
+        parsed = urlsplit(referer)
+        if f"{parsed.scheme}://{parsed.netloc}" != expected_origin:
+            raise HTTPException(status_code=403, detail="management endpoint requires local access")
 
 
 @app.middleware("http")
@@ -80,6 +115,11 @@ async def protect_mutations(request: Request, call_next):
         except HTTPException:
             return JSONResponse({"detail": "management endpoint requires local access"}, status_code=403)
     return await call_next(request)
+
+
+@app.middleware("http")
+async def protect_market_reads(request: Request, call_next):
+    return await guard_market_read(request, call_next, DATA_ROOT, DATABASE_PATH)
 
 
 @app.get("/api/data-center")
@@ -163,9 +203,56 @@ def approve_source_candidate(decision: SourceApproval):
     return {"symbol": symbol, "raw_sha256": digest, "status": "APPROVED_FOR_NEXT_REFRESH"}
 
 
-def _run_update_job(job_id: str) -> None:
+def _run_update_job(job_id: str, include_overview_extras: bool = False, scope: str = "overview") -> None:
     set_job(DATA_ROOT, job_id, state="RUNNING", stage="VERIFY_REFERENCES")
     current_stage = "VERIFY_REFERENCES"
+
+    from scripts.refresh_scope import current_inputs, SCOPES, target_date
+    selected = SCOPES[scope]
+    through_day = target_date(DATA_ROOT)
+    fresh, current_sw = {}, set()
+    def record_fresh(keys):
+        for key in keys:
+            if key in fresh:
+                record_dataset_rows(DATA_ROOT, job_id, [fresh[key]])
+
+    def record_supplemental(through: str) -> bool:
+        """Persist both independent tasks even when one market component fails."""
+        try:
+            keys = selected & {"industry_total_return", "wind_all_a", "nasdaq_premium"}
+            record_fresh(keys)
+            pending = keys - fresh.keys()
+            if not pending:
+                return False
+            rows = run_supplemental(DATABASE_PATH, through, task_id=job_id, selected=pending,
+                                    on_result=lambda row: record_dataset_rows(DATA_ROOT, job_id, [row]))
+        except Exception as error:
+            rows = [{"dataset_id": "supplemental", "label": "补充指数任务", "state": "FAILED",
+                     "provider": None, "reason_code": "ORCHESTRATION_FAILED",
+                     "error_type": type(error).__name__, "fetch_status": "FAILED",
+                     "verification_status": "NOT_RUN", "publication_status": "WITHHELD",
+                     "duration_ms": 0, "version": None, "latest_date": None}]
+        record_dataset_rows(DATA_ROOT, job_id, rows)
+        return any(row["state"] not in {"PUBLISHED", "NO_NEW_ROWS"} for row in rows)
+
+    def record_overview_extras(through: str) -> bool:
+        if not include_overview_extras or scope not in {"overview","strength"}:
+            return False
+        from scripts.overview_incremental import run_extras
+        set_job(DATA_ROOT, job_id, state="RUNNING", stage="EXTRA_DATASETS")
+        try:
+            flow = scope == "overview"
+            if flow:
+                record_fresh({"etf_shares_flow"})
+            rows = run_extras(DATABASE_PATH, through, include_flow=flow and "etf_shares_flow" not in fresh,
+                              current_sw=current_sw,
+                              on_result=lambda row: record_dataset_rows(DATA_ROOT, job_id, [row]))
+        except Exception as error:
+            rows = [{"dataset_id": "overview_extras", "label": "首页其他数据", "state": "FAILED",
+                     "provider": None, "reason_code": "ORCHESTRATION_FAILED",
+                     "error_type": type(error).__name__}]
+        record_dataset_rows(DATA_ROOT, job_id, rows)
+        return any(row["state"] not in {"PUBLISHED", "NO_NEW_ROWS"} for row in rows)
 
     def on_progress(stage: str) -> None:
         nonlocal current_stage
@@ -196,10 +283,45 @@ def _run_update_job(job_id: str) -> None:
 
     heartbeat = threading.Thread(target=keep_alive, daemon=True)
     heartbeat.start()
+    market_started = monotonic()
     try:
-        verification = run_daily(database=DATABASE_PATH, data_root=DATA_ROOT, publish=False)
+        fresh, current_sw = current_inputs(DATABASE_PATH, DATA_ROOT, through_day, selected)
+        market_keys = selected & {"index_prices", "etf_prices", "nikkei225_anchor"}
+        if (market_keys - {"nikkei225_anchor"}) <= fresh.keys():
+            record_fresh(market_keys)
+            nikkei_partial = False
+            if "nikkei225_anchor" in market_keys:
+                from scripts.nikkei_anchor_sync import sync_nikkei_anchor
+                try:
+                    nikkei = sync_nikkei_anchor(DATABASE_PATH)
+                except Exception as exc:
+                    nikkei = {"status":"ERROR","error_type":type(exc).__name__}
+                _record_nikkei_result(job_id, nikkei)
+                nikkei_partial = nikkei["status"] not in {"UPDATED","NO_NEW_ROWS"}
+            partial = record_supplemental(through_day) or nikkei_partial
+            partial = record_overview_extras(through_day) or partial
+            completed_state = "SUCCEEDED"
+            if partial:
+                outcomes = get_job_detail(DATA_ROOT, job_id)["datasets"]
+                completed_state = "FAILED" if outcomes and all(row["state"] == "FAILED" for row in outcomes) else "PARTIAL"
+            set_job(DATA_ROOT, job_id, state=completed_state, stage="COMPLETED",
+                    snapshot_id=next((fresh[k]["version"] for k in ("index_prices","etf_prices") if k in market_keys and k in fresh), None),
+                    publication_status="UNCHANGED" if market_keys & {"index_prices","etf_prices"} else None)
+            return
+        if "index_prices" in fresh:
+            verification = {"through": through_day}
+        else:
+            verification = run_daily(database=DATABASE_PATH, data_root=DATA_ROOT,
+                                     through=through_day, publish=False)
+        market_options = {}
+        if "index_prices" in fresh:
+            market_options["reuse_verified_indexes"] = True
+        if "nikkei225_anchor" not in selected:
+            market_options["include_nikkei"] = False
+        if scope in {"anchor", "indices"} or "etf_prices" in fresh:
+            market_options["index_only"] = True
         summary = update_dataset(progress=on_progress, require_reference_verification=True,
-                                 end_date=verification["through"])
+                                 end_date=verification["through"], task_id=job_id, **market_options)
         snapshot_id = summary.get("snapshot_id")
         unchanged = summary.get("publicationStatus") == "UNCHANGED"
         source_issues = summary.get("sourceIssues") or []
@@ -217,13 +339,20 @@ def _run_update_job(job_id: str) -> None:
         partial = (bool(source_issues) or index_incomplete
                    or nikkei_status in {"ERROR", "SKIPPED_NO_CREDENTIAL", "NO_BASELINE"})
         if snapshot_id:
-            record_dataset_result(DATA_ROOT, job_id, "etf_prices", "ETF 行情", "NO_NEW_ROWS" if unchanged else "PUBLISHED",
-                                  "逐条来源见行情记录", latest_date=etf_date)
-            record_dataset_result(DATA_ROOT, job_id, "index_prices", "指数行情",
-                                  "PARTIAL" if index_incomplete else "NO_NEW_ROWS" if unchanged else "PUBLISHED",
-                                  "逐条来源见行情记录",
-                                  reason_code=index_reason if index_incomplete else None,
-                                  latest_date=index_date)
+            market_duration_ms = max(0, round((monotonic() - market_started) * 1000))
+            for row in market_results(summary, duration_ms=market_duration_ms):
+                if row["dataset_id"] not in market_keys:
+                    continue
+                if row["dataset_id"] == "index_prices" and index_incomplete:
+                    row.update(state="PARTIAL", reason_code=index_reason,
+                               fetch_status="PARTIAL", publication_status="PARTIAL")
+                record_dataset_result(DATA_ROOT, job_id, row["dataset_id"], row["label"], row["state"],
+                                      row["provider"], row["reason_code"], row["error_type"],
+                                      row["records_added"], row["records_revised"], row["latest_date"],
+                                      fetch_status=row["fetch_status"],
+                                      verification_status=row["verification_status"],
+                                      publication_status=row["publication_status"],
+                                      duration_ms=row["duration_ms"], version=row["version"])
         for issue in source_issues:
             record_dataset_result(DATA_ROOT, job_id, f"{issue['kind']}:{issue['symbol']}", issue["symbol"],
                                   "FAILED", reason_code=issue["issue_code"], latest_date=issue["trade_date"])
@@ -233,6 +362,10 @@ def _run_update_job(job_id: str) -> None:
             record_dataset_result(DATA_ROOT, job_id, f"index:{code}", code, "FAILED",
                                   reason_code="CNI_ROUTE_PENDING", latest_date=published_day or index_date)
         _record_nikkei_result(job_id, summary.get("nikkeiAnchor", {}))
+        supplemental_partial = record_supplemental(verification["through"])
+        partial = partial or supplemental_partial
+        extras_partial = record_overview_extras(verification["through"])
+        partial = partial or extras_partial
         stage = ("UNCHANGED_WITH_PARTIAL_FAILURE" if partial else "UNCHANGED") if unchanged else (
             "PUBLISHED_WITH_PARTIAL_FAILURE" if partial else "PUBLISHED" if snapshot_id else "COMPLETED_UNVERIFIED")
         set_job(DATA_ROOT, job_id, state="PARTIAL" if partial or not snapshot_id else "SUCCEEDED",
@@ -241,14 +374,18 @@ def _run_update_job(job_id: str) -> None:
                 publication_status="UNCHANGED" if unchanged else "PUBLISHED" if snapshot_id else "UNKNOWN")
     except Exception as error:
         detail = str(error)
-        if "fallback" in detail and "quarantined" in detail:
+        if "etf_prices" in selected and "fallback" in detail and "quarantined" in detail:
             try:
-                index_summary = update_dataset(index_only=True, progress=on_progress, require_reference_verification=True)
+                index_summary = update_dataset(index_only=True, progress=on_progress,
+                                               require_reference_verification=True, task_id=job_id,
+                                               include_nikkei="nikkei225_anchor" in selected)
                 record_dataset_result(DATA_ROOT, job_id, "index_prices", "指数行情", "PUBLISHED",
                                       "逐条来源见行情记录", latest_date=index_summary.get("indexLatestTradeDate"))
                 record_dataset_result(DATA_ROOT, job_id, "etf_prices", "ETF 行情", "SKIPPED",
                                       reason_code="ETF_REVIEW_REQUIRED")
                 _record_nikkei_result(job_id, index_summary.get("nikkeiAnchor", {}))
+                record_supplemental(verification["through"])
+                record_overview_extras(verification["through"])
                 set_job(DATA_ROOT, job_id, state="PARTIAL", stage="INDEX_PUBLISHED_ETF_PENDING",
                         snapshot_id=index_summary.get("snapshot_id"),
                         error="ETF 价格未通过校核，指数已单独更新；请到数据中心查看候选价并审核。",
@@ -270,11 +407,27 @@ def _run_update_job(job_id: str) -> None:
         reason = ("ETF 价格未通过来源校核；请到数据中心查看候选价。" if "quarantined" in detail
                   else "指数数据源尚未发布最新交易日；已保留旧版快照。" if "empty response for expected trading interval" in detail
                   else "数据校验或采集失败；已保留旧版快照，请查看数据中心。")
-        record_dataset_result(DATA_ROOT, job_id, "all_prices", "ETF 与指数行情", "FAILED",
-                              reason_code="ETF_SOURCE_QUARANTINED" if "quarantined" in detail
-                              else "SOURCE_TRAILING_UNAVAILABLE" if "empty response for expected trading interval" in detail
-                              else "FETCH_OR_VALIDATION_FAILED", error_type=type(error).__name__)
-        set_job(DATA_ROOT, job_id, state="FAILED", stage=current_stage, error=reason,
+        core_reason = ("ETF_SOURCE_QUARANTINED" if "quarantined" in detail else
+                       "SOURCE_TRAILING_UNAVAILABLE" if "empty response for expected trading interval" in detail
+                       else "FETCH_OR_VALIDATION_FAILED")
+        for row in market_failure_results(core_reason, error_type=type(error).__name__,
+                                          duration_ms=max(0, round((monotonic() - market_started) * 1000)),
+                                          database=DATABASE_PATH):
+            if row["dataset_id"] not in selected:
+                continue
+            record_dataset_result(DATA_ROOT, job_id, row["dataset_id"], row["label"], row["state"],
+                                  row["provider"], row["reason_code"], row["error_type"],
+                                  fetch_status=fetched, verification_status=validated,
+                                  publication_status=published, duration_ms=row["duration_ms"],
+                                  latest_date=row["latest_date"], version=row["version"])
+        through = locals().get("verification", {}).get("through") or date.today().strftime("%Y%m%d")
+        record_supplemental(through)
+        record_overview_extras(through)
+        independent_published = any(
+            row["state"] in {"PUBLISHED", "UPDATED"}
+            for row in get_job_detail(DATA_ROOT, job_id)["datasets"]
+            if row["dataset_id"] not in {"etf_prices", "index_prices"})
+        set_job(DATA_ROOT, job_id, state="PARTIAL" if independent_published else "FAILED", stage=current_stage, error=reason,
                 fetch_status=fetched, validation_status=validated, publication_status=published)
     finally:
         stop_heartbeat.set()
@@ -307,10 +460,29 @@ def _record_nikkei_result(job_id: str, result: dict) -> None:
 def queue_update(background_tasks: BackgroundTasks):
     window = date.today().isoformat()
     job, created = claim_job(DATA_ROOT, "all_prices", window, "manual", reuse_success=False)
+    if not created and job["trigger"] not in {"manual", "overview"}:
+        raise HTTPException(409, detail="其他板块正在更新，完成后请重试。")
     if created:
         background_tasks.add_task(_run_update_job, job["job_id"])
     return {"job_id": job["job_id"], "state": job["state"], "created": created,
             "status_url": f"/api/jobs/{job['job_id']}"}
+
+
+@app.post("/api/jobs/overview-update", status_code=202, dependencies=[Depends(_local_admin)])
+def queue_overview_update(background_tasks: BackgroundTasks, scope: str = "overview"):
+    """Refresh every supported overview dataset except dividend yield."""
+    from scripts.refresh_scope import SCOPES
+    if scope not in SCOPES:
+        raise HTTPException(422, detail="未知更新板块")
+    job, created = claim_job(DATA_ROOT, "all_prices", date.today().isoformat(),
+                             scope, reuse_success=False)
+    if not created and job["trigger"] != scope:
+        raise HTTPException(409, detail="其他板块正在更新，完成后请重试。")
+    if created:
+        args = () if scope == "overview" else (scope,)
+        background_tasks.add_task(_run_update_job, job["job_id"], True, *args)
+    return {"job_id": job["job_id"], "state": job["state"], "created": created,
+            "status_url": f"/api/jobs/{job['job_id']}", "excluded": ["dividend_yield"]}
 
 
 @app.get("/api/jobs/{job_id}")
@@ -327,6 +499,15 @@ def job_details(job_id: str):
     if detail is None:
         raise HTTPException(status_code=404, detail="job not found")
     return detail
+
+
+@app.get("/api/jobs/{job_id}/reconciliation")
+def job_reconciliation(job_id: str):
+    from scripts.task_reconciliation import inspect_task
+    try:
+        return inspect_task(DATA_ROOT, DATABASE_PATH, job_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 class CredentialRequest(BaseModel):
@@ -419,11 +600,12 @@ def health():
     checks = {}
     manifest = None
     latest_dates = {}
+    pending = None
     try:
         with sqlite3.connect(DATABASE_PATH.as_uri() + "?mode=ro", uri=True) as connection:
             connection.execute("SELECT 1 FROM etf_prices LIMIT 1").fetchone()
             connection.execute("SELECT 1 FROM index_prices LIMIT 1").fetchone()
-            pending = connection.execute("SELECT COUNT(*) FROM release_manifest WHERE status='prepared'").fetchone()[0]
+            pending = connection.execute("SELECT COUNT(*) FROM release_manifest WHERE status IN ('staged','prepared')").fetchone()[0]
         checks["sqlite"] = "UP"
         checks["release"] = "UNHEALTHY" if pending else "UP"
     except (OSError, sqlite3.Error):
@@ -441,6 +623,10 @@ def health():
                 raise ValueError("strategy inputs unavailable")
             checks[key] = "UP"
             latest_dates[key] = payload.get("latestTradeDate")
+        diagnosis = inspect_release(DATA_ROOT, DATABASE_PATH)
+        app.state.market_release_diagnostic = diagnosis
+        if diagnosis["state"] != "CONSISTENT":
+            checks["release"] = "UNHEALTHY"
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         checks["snapshot"] = f"UNHEALTHY: {error}"
     ready = checks.get("sqlite") == checks.get("release") == "UP" and checks.get("etf") == checks.get("index") == "UP"
@@ -462,7 +648,7 @@ def health():
     if job_failed and ready:
         state = "DEGRADED"
     effective_state = "error" if job_failed else status["state"]
-    message = "最近更新任务未全部完成；仍使用上一有效发布版本" if job_failed else status["message"]
+    message = "最近更新任务未全部完成；正式行情版本以当前 Manifest 为准" if job_failed else status["message"]
     return {"state": effective_state, "message": message, "updatedAt": status["updatedAt"], "summary": status["summary"], "snapshot_id": manifest.get("snapshot_id") if manifest else None, "dataExists": ready, "healthState": state, "checks": checks, "freshness": {**latest_dates, "status": freshness}, "lastJob": {"job_id": last_job["job_id"], "state": last_job["state"]} if last_job else None}
 
 
@@ -514,6 +700,148 @@ def industry_rotation_prism_api(code: str):
         return industry_rotation_prism(code, DATABASE_PATH)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/nasdaq-premium/dashboard")
+def nasdaq_skill_dashboard_api():
+    """Read the skill's latest calculated snapshot, without caching or legacy fallback."""
+    try:
+        payload = json.loads(NASDAQ_SKILL_DASHBOARD.read_text(encoding="utf-8"))
+        if (not isinstance(payload, dict) or not isinstance(payload.get("meta"), dict)
+                or not payload["meta"].get("tradeDate")
+                or not isinstance(payload.get("rows"), list) or not payload["rows"]
+                or not isinstance(payload.get("sectors"), dict) or not payload["sectors"]
+                or not isinstance(payload.get("monthly"), dict)):
+            raise ValueError("invalid skill dashboard")
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+    except (OSError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=503, detail="纳指溢价率快照暂不可用，请先运行技能生成看板") from exc
+
+
+@app.get("/api/nasdaq-premium/series")
+def nasdaq_premium_series_api(code: Optional[str] = None, start: Optional[str] = None,
+                              end: Optional[str] = None):
+    try:
+        return nasdaq_premium_load(DATABASE_PATH, code=code, start=start, end=end)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=503, detail="Wind 纳指 ETF 溢价率候选数据暂不可用") from exc
+
+
+class SwAdmissionDecision(BaseModel):
+    code: str
+    tradeDate: str
+    version: str
+    action: str
+    source: Optional[str] = None
+    reason: str
+    evidence: str
+
+
+class SwBatchDecision(BaseModel):
+    tradeDate: str
+    reasonCode: str
+    versions: dict[str, str]
+    reason: str
+    evidence: str
+
+
+@app.get('/api/sw2021/admission/preview')
+def sw2021_admission_preview_api():
+    try:
+        result = sw_admission_preview(DATABASE_PATH)
+        result.pop('records')
+        return result
+    except sqlite3.Error as exc:
+        raise HTTPException(503, detail='申万准入预览暂不可用') from exc
+
+
+@app.get('/api/sw2021/admission/queue')
+def sw2021_admission_queue_api(day: Optional[str] = None, limit: int = 200):
+    try:
+        return sw_admission_queue(DATABASE_PATH, day=day, limit=min(max(limit, 1), 500))
+    except sqlite3.Error as exc:
+        raise HTTPException(503, detail='申万审核队列暂不可用') from exc
+
+
+@app.get('/api/sw2021/admission/batch-preview')
+def sw2021_batch_preview_api(day: str, reason: str):
+    try:
+        return sw_batch_preview(DATABASE_PATH, day, reason)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+
+
+@app.post('/api/sw2021/admission/review', dependencies=[Depends(_local_admin)])
+def sw2021_admission_review_api(decision: SwAdmissionDecision):
+    try:
+        result = sw_admission_review(DATABASE_PATH, decision.code, decision.tradeDate,
+                                     decision.version, decision.action, decision.source,
+                                     decision.reason, decision.evidence)
+        refresh_strength_release(DATABASE_PATH)
+        return result
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(503, detail='审核可能已记录，但 RS 重算未完成；请重试或运行增量更新') from exc
+
+
+@app.post('/api/sw2021/admission/batch-review', dependencies=[Depends(_local_admin)])
+def sw2021_batch_review_api(decision: SwBatchDecision):
+    try:
+        result = sw_batch_review(DATABASE_PATH, decision.tradeDate, decision.reasonCode,
+                                 decision.versions, decision.reason, decision.evidence)
+        refresh_strength_release(DATABASE_PATH)
+        return result
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(503, detail='批量审核可能已记录，但 RS 重算未完成；请运行增量更新') from exc
+
+
+@app.get('/api/overview/industry-top3')
+def industry_top3_api(ranking: str = 'OFFICIAL'):
+    try:
+        return industry_top3(DATABASE_PATH, ranking)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(503, detail='行业排名摘要暂不可用') from exc
+
+
+@app.get("/api/industry-strength/overview")
+def industry_strength_overview_api(ranking: str = "LEGACY", include_history: bool = True):
+    try:
+        return industry_strength_overview(DATABASE_PATH, ranking, include_history=include_history)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=503, detail="申万行业强弱数据暂不可用") from exc
+
+
+@app.get("/api/industry-strength/series")
+def industry_strength_series_api(code: str, ranking: str = "LEGACY",
+                                 observed_date: Optional[str] = None, input_digest: Optional[str] = None,
+                                 revision: Optional[str] = None):
+    try:
+        return industry_strength_series(code, DATABASE_PATH, ranking, observed_date, input_digest, revision)
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if input_digest or revision else 404, detail=str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=503, detail="申万行业强弱数据暂不可用") from exc
+
+
+@app.get("/api/industry-strength/cross-section")
+def industry_strength_cross_section_api(day: str, ranking: str = 'LEGACY', revision: Optional[str] = None,
+                                        observed_date: Optional[str] = None, input_digest: Optional[str] = None):
+    try:
+        return industry_strength_cross_section(day, DATABASE_PATH, ranking, revision=revision,
+                                              observed_date=observed_date, input_digest=input_digest)
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if revision or input_digest else 400, detail=str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=503, detail='行业横截面暂不可用') from exc
 
 
 @app.get("/api/wind/status")
@@ -639,9 +967,24 @@ def snapshot_index_view(strategy: Optional[str] = None, codes: Optional[str] = N
 def update():
     if not update_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="数据正在更新，请稍候。")
-    status.update(state="updating", message="正在刷新全部 ETF、指数和策略数据……", summary=None)
+    job_id = None
     try:
-        summary = update_dataset(require_reference_verification=True)
+        job, created = claim_job(DATA_ROOT, "all_prices", date.today().isoformat(),
+                                 "legacy_web", reuse_success=False)
+        if not created:
+            raise HTTPException(status_code=409, detail="数据正在更新，请稍候。")
+        job_id = job["job_id"]
+        set_job(DATA_ROOT, job_id, state="RUNNING", stage="FETCHING")
+        status.update(state="updating", message="正在刷新全部 ETF、指数和策略数据……", summary=None)
+        market_started = monotonic()
+        summary = update_dataset(require_reference_verification=True, task_id=job_id)
+        duration_ms = max(0, round((monotonic() - market_started) * 1000))
+        through = summary.get("effectiveEndDate") or summary.get("indexLatestTradeDate") or date.today().strftime("%Y%m%d")
+        datasets = market_results(summary, duration_ms=duration_ms) + run_supplemental(
+            DATABASE_PATH, through, task_id=job_id)
+        record_dataset_rows(DATA_ROOT, job_id, datasets)
+        summary = {**summary, "datasets": datasets}
+        partial = any(row["state"] not in {"PUBLISHED", "NO_NEW_ROWS"} for row in datasets)
         updated_at = datetime.now().astimezone().isoformat(timespec="seconds")
         message = f"全部数据刷新成功：{summary['etfCount']} 个 ETF、{summary['indexCount']} 个指数，覆盖 {summary['strategyCount']} 个看板；数据截至 {summary.get('effectiveEndDate', summary.get('indexLatestTradeDate', '未知'))}"
         nikkei = summary.get("nikkeiAnchor", {})
@@ -651,10 +994,34 @@ def update():
             message += "；日经基准已存库，增量更新跳过（未配置Wind凭证）"
         elif nikkei.get("status") == "ERROR":
             message += "；日经增量更新失败，其他数据已正常发布"
-        status.update(state="success", message=message, updatedAt=updated_at, summary=summary)
+        if partial:
+            message += "；部分数据集未完成，请查看数据集结果"
+        status.update(state="partial" if partial else "success", message=message,
+                      updatedAt=updated_at, summary=summary)
+        set_job(DATA_ROOT, job_id, state="PARTIAL" if partial else "SUCCEEDED",
+                stage="PUBLISHED_WITH_PARTIAL_FAILURE" if partial else "PUBLISHED",
+                snapshot_id=summary.get("snapshot_id"),
+                publication_status="UNCHANGED" if summary.get("publicationStatus") == "UNCHANGED"
+                                   else "PUBLISHED")
         return health()
+    except HTTPException:
+        raise
     except Exception as error:
-        status.update(state="error", message=str(error), summary=None)
+        through = date.today().strftime("%Y%m%d")
+        datasets = market_failure_results("FETCH_OR_VALIDATION_FAILED", error_type=type(error).__name__,
+                                          database=DATABASE_PATH)
+        try:
+            datasets.extend(run_supplemental(DATABASE_PATH, through, task_id=job_id))
+        except Exception as supplemental_error:
+            datasets.append({"dataset_id": "supplemental", "label": "补充指数任务",
+                             "state": "FAILED", "provider": None,
+                             "reason_code": "ORCHESTRATION_FAILED",
+                             "error_type": type(supplemental_error).__name__})
+        if job_id:
+            record_dataset_rows(DATA_ROOT, job_id, datasets)
+            set_job(DATA_ROOT, job_id, state="FAILED", stage="FETCH_OR_VALIDATION_FAILED",
+                    error=type(error).__name__)
+        status.update(state="error", message=str(error), summary={"datasets": datasets})
         raise HTTPException(status_code=502, detail=str(error)) from error
     finally:
         update_lock.release()
