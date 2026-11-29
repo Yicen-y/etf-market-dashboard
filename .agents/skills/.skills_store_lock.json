@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "skills": {
+    "@indiv-wangjingboge/wj-nasdaq-etf-premium-monitor": {
+      "name": "纳指ETF实时溢价率望京博格版",
+      "zip_url": "https://api.skillhub.cn/api/v1/download?slug=wj-nasdaq-etf-premium-monitor&namespace=indiv-wangjingboge",
+      "source": "community",
+      "version": "1.0.0",
+      "namespace": {
+        "canonicalName": "@indiv-wangjingboge/wj-nasdaq-etf-premium-monitor",
+        "displayName": "user_8abedd3a",
+        "handle": "indiv-wangjingboge",
+        "publicSlug": "wj-nasdaq-etf-premium-monitor"
+      },
+      "internalSlug": "wj-nasdaq-etf-premium-monitor",
+      "publicSlug": "wj-nasdaq-etf-premium-monitor",
+      "installDir": ".agents\\skills\\@indiv-wangjingboge\\wj-nasdaq-etf-premium-monitor"
+    },
+    "@indiv-wangjingboge/etf-fund-flow-wangjingboge": {
+      "name": "股票 ETF 资金流向望京博格",
+      "zip_url": "https://api.skillhub.cn/api/v1/download?slug=etf-fund-flow-wangjingboge&namespace=indiv-wangjingboge",
+      "source": "community",
+      "version": "1.0.0",
+      "namespace": {
+        "canonicalName": "@indiv-wangjingboge/etf-fund-flow-wangjingboge",
+        "displayName": "user_8abedd3a",
+        "handle": "indiv-wangjingboge",
+        "publicSlug": "etf-fund-flow-wangjingboge"
+      },
+      "internalSlug": "etf-fund-flow-wangjingboge",
+      "publicSlug": "etf-fund-flow-wangjingboge",
+      "installDir": "D:\\我的坚果云\\09-Codex\\02-软件应用学习\\etf-market-dashboard\\.agents\\skills\\@indiv-wangjingboge\\etf-fund-flow-wangjingboge"
+    },
+    "@indiv-wangjingboge/wj-bogle-market-thermometer": {
+      "name": "望京博格的市场温度计",
+      "zip_url": "https://api.skillhub.cn/api/v1/download?slug=wj-bogle-market-thermometer&namespace=indiv-wangjingboge",
+      "source": "community",
+      "version": "1.3.3",
+      "namespace": {
+        "canonicalName": "@indiv-wangjingboge/wj-bogle-market-thermometer",
+        "displayName": "user_8abedd3a",
+        "handle": "indiv-wangjingboge",
+        "publicSlug": "wj-bogle-market-thermometer"
+      },
+      "internalSlug": "wj-bogle-market-thermometer",
+      "publicSlug": "wj-bogle-market-thermometer",
+      "installDir": "D:\\我的坚果云\\09-Codex\\02-软件应用学习\\etf-market-dashboard\\.agents\\skills\\@indiv-wangjingboge\\wj-bogle-market-thermometer"
+    },
+    "@indiv-wangjingboge/wj-nation-team-etf-monitor": {
+      "name": "国家队买卖ETF监控（望京博格版）",
+      "zip_url": "https://api.skillhub.cn/api/v1/download?slug=wj-nation-team-etf-monitor&namespace=indiv-wangjingboge",
+      "source": "community",
+      "version": "1.0.0",
+      "namespace": {
+        "canonicalName": "@indiv-wangjingboge/wj-nation-team-etf-monitor",
+        "displayName": "user_8abedd3a",
+        "handle": "indiv-wangjingboge",
+        "publicSlug": "wj-nation-team-etf-monitor"
+      },
+      "internalSlug": "wj-nation-team-etf-monitor",
+      "publicSlug": "wj-nation-team-etf-monitor",
+      "installDir": "D:\\我的坚果云\\09-Codex\\02-软件应用学习\\etf-market-dashboard\\.agents\\skills\\@indiv-wangjingboge\\wj-nation-team-etf-monitor"
+    }
+  }
+}

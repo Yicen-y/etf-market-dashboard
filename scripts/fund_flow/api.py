@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import csv
 import io
 from pathlib import Path
@@ -20,6 +20,7 @@ from .providers.sse_provider import AkshareSSEProvider
 from .providers.szse_provider import AkshareSZSEProvider
 from .services.persistence import rebuild_materialized
 from .services.sync import sync_recent
+from .services.availability import source_coverage
 
 
 router = APIRouter(prefix="/api/fund-flow", tags=["fund-flow"])
@@ -97,13 +98,14 @@ def _overview_for_codes(codes: list[str], start: Optional[str], end: str, preset
     with open_fund_flow_connection(_db()) as connection:
         latest_text = connection.execute("SELECT MAX(trade_date) FROM fund_flow_etf_daily_metrics").fetchone()[0]
         earliest_text = connection.execute("SELECT MIN(trade_date) FROM fund_flow_etf_daily_metrics").fetchone()[0]
+        coverage = source_coverage(connection, codes)
     latest = date.fromisoformat(latest_text) if latest_text else date.today()
     end_date = _date_or_default(end, latest)
     start_date = _date_or_default(start, HISTORY_START)
     rows = _metric_rows(codes, start_date, end_date)
     names = {code: ETF_UNIVERSE[code]["name"] for code in codes}
     history_complete = bool(earliest_text and date.fromisoformat(earliest_text) <= HISTORY_START)
-    return {"preset": preset, "codes": codes, "names": names, "earliestTradeDate": earliest_text, "latestTradeDate": latest_text, "historyComplete": history_complete, "start": start_date.isoformat(), "end": end_date.isoformat(), "rows": rows, "dataExists": bool(rows)}
+    return {"preset": preset, "codes": codes, "names": names, "earliestTradeDate": earliest_text, "latestTradeDate": latest_text, "sourceCoverage": coverage, "historyComplete": history_complete, "start": start_date.isoformat(), "end": end_date.isoformat(), "rows": rows, "dataExists": bool(rows)}
 
 
 def _needs_history_backfill() -> bool:
@@ -169,10 +171,23 @@ def fund_flow_sync(overlap_days: int = Query(5, ge=1, le=30), backfill: bool = Q
     if not _sync_lock.acquire(blocking=False):
         raise HTTPException(409, "资金流数据正在刷新，请稍候。")
     try:
-        end = date.today()
+        from ..refresh_scope import target_date, verified_flow_codes
+        target = datetime.strptime(target_date(_db().parent), "%Y%m%d").date()
+        end = target
         should_backfill = backfill or _needs_history_backfill()
+        ready = set() if should_backfill else verified_flow_codes(_db(), target.isoformat())
+        pending = [code for code in ETF_UNIVERSE if code not in ready]
+        if not pending:
+            return {"mode": "already_verified", "inserted": 0, "updated": 0,
+                    "latestTradeDate": target.isoformat(), "providerStatus": [], "warnings": []}
         start = HISTORY_START if should_backfill else _incremental_start(end, overlap_days)
-        report = sync_recent(_db(), share_providers=[AkshareSSEProvider(), AkshareSZSEProvider()], nav_provider=AkshareNavProvider(), start=start, end=end)
+        providers = []
+        if any(code.endswith(".SH") for code in pending):
+            providers.append(AkshareSSEProvider())
+        if any(code.endswith(".SZ") for code in pending):
+            providers.append(AkshareSZSEProvider())
+        report = sync_recent(_db(), share_providers=providers, nav_provider=AkshareNavProvider(),
+                             codes=pending, start=start, end=end)
         return {"mode": "backfill" if should_backfill else "incremental", "start": start.isoformat(), "inserted": report.inserted, "updated": report.updated, "latestTradeDate": report.latest_trade_date.isoformat() if report.latest_trade_date else None, "providerStatus": report.provider_status, "warnings": report.warnings}
     finally:
         _sync_lock.release()

@@ -1,0 +1,168 @@
+/* Prism workspace shared by industry and broad-market research. */
+body:is(.industry-research,.prism-active) {
+  --background: #f4f6f9;
+  --surface: #fff;
+  --surface-soft: #f8fafc;
+  --border: #e5e8ef;
+  --text-primary: #0f172a;
+  --text-secondary: #64748b;
+  --primary: #2563eb;
+  --positive: #ef3027;
+  --negative: #0d9488;
+  background: var(--background);
+  font-family: Inter, "Microsoft YaHei", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+body.dashboard-shell:is(.industry-research,.prism-active) .dashboard-content { max-width: none; padding: 20px; container: prism-workspace / inline-size; }
+body.dashboard-shell:is(.industry-research,.prism-active) .shell-page-context { display: none; }
+body.dashboard-shell:is(.industry-research,.prism-active) .app-topbar h1 { font-size: 15px; white-space: nowrap; }
+body.dashboard-shell:is(.industry-research,.prism-active) .shell-page-header { gap: 10px; justify-content: flex-start; flex-direction: row; }
+body.dashboard-shell.prism-active .app-topbar #page-title { font-size: 15px; line-height: 1.4; letter-spacing: 0; }
+body.dashboard-shell:is(.industry-research,.prism-active) .shell-page-header .page-heading { flex: none; text-align: left; }
+body.dashboard-shell:is(.industry-research,.prism-active) .app-topbar { min-height: 54px; padding: 9px 18px; gap: 12px; }
+body.dashboard-shell .pw-header-actions,body.dashboard-shell .industry-header-actions { margin-left: auto; }
+body.dashboard-shell .app-topbar .industry-header-actions { margin-left: auto; }
+body.dashboard-shell .app-topbar .industry-header-actions button { margin: 0; }
+.pw-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+body.dashboard-shell .app-topbar .pw-header-actions > button { width: auto; margin: 0; flex: none; }
+.pw-benchmark { font-size: 11px; color: #64748b; padding: 4px 8px; border: 1px solid #e2e8f0; background: #f1f5f9; border-radius: 4px; white-space: nowrap; }
+.pw-picker-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pw-picker { position: relative; min-width: 0; }
+body.dashboard-shell .app-topbar .pw-picker-trigger { display: block; width: 210px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 7px 10px; text-align: left; background: #f1f5f9; border: 1px solid #e2e8f0; color: #0f172a; white-space: nowrap; }
+.pw-stepper { display: flex; }
+body.dashboard-shell .app-topbar .pw-stepper button { width: 28px; padding: 4px; background: #fff; border: 1px solid #e2e8f0; border-radius: 0; font-size: 20px; color: #64748b; }
+body.dashboard-shell .app-topbar .pw-stepper button:first-child { border-radius: 5px 0 0 5px; }
+body.dashboard-shell .app-topbar .pw-stepper button:last-child { border-radius: 0 5px 5px 0; border-left: 0; }
+.pw-picker-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 95; width: 400px; max-width: calc(100vw - 88px); padding: 10px; border: 1px solid #dbe3ef; border-radius: 8px; background: #fff; box-shadow: 0 10px 30px #0f172a26; }
+.pw-picker-panel[hidden] { display: none; }
+body.dashboard-shell .app-topbar .pw-picker-panel input { width: 100%; min-height: 34px; font-size: 12px; }
+.pw-picker-heading,.pw-picker-foot { display: flex; justify-content: space-between; gap: 10px; padding: 10px 3px 6px; color: #8492a6; font-size: 10px; }
+.pw-picker-foot { border-top: 1px solid #edf1f6; }
+.pw-picker-list { max-height: min(420px,55dvh); overflow: auto; overscroll-behavior: contain; }
+body.dashboard-shell .app-topbar .pw-picker-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 7px; border: 0; background: #fff; color: #334155; text-align: left; white-space: normal; }
+.pw-picker-option small { color: #8492a6; font-size: 10px; }
+body.dashboard-shell .app-topbar .pw-picker-option:is(:hover,.pw-highlight,[aria-selected=true]) { background: #eff6ff; color: #2563eb; }
+.pw-date-settings { position: relative; }
+body.dashboard-shell .app-topbar .pw-date-settings > summary { padding: 7px 10px; border: 1px solid #dbe3ef; cursor: pointer; }
+body.dashboard-shell .app-topbar .pw-date-settings .control-panel { position: absolute; top: calc(100% + 8px); right: 0; z-index: 95; display: grid; grid-template-columns: max-content minmax(130px,1fr); width: 280px; padding: 14px; border: 1px solid #dbe3ef; border-radius: 8px; background: #fff; box-shadow: 0 10px 30px #0f172a26; }
+body.dashboard-shell .pw-date-settings label[for=benchmark-date] { grid-column: 1; grid-row: 1; }
+body.dashboard-shell .pw-date-settings label[for=end-date] { grid-column: 1; grid-row: 2; }
+body.dashboard-shell .pw-date-settings #benchmark-date { grid-column: 2; grid-row: 1; }
+body.dashboard-shell .pw-date-settings #end-date { grid-column: 2; grid-row: 2; }
+body:not(.prism-active) .pw-broad-only { display: none; }
+.prism-active #strategy-universe { display: none; }
+
+body.dashboard-shell .pw-card { background: #fff; border: 1px solid #e5e8ef; border-radius: 10px; box-shadow: none; margin: 0 0 14px; min-width: 0; }
+body.dashboard-shell .pw-hero { overflow: hidden; }
+body.dashboard-shell :is(#industry-observation,#prism-observation).pw-observation { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin: 0; padding: 18px 20px 16px; background: #fff; border: 0; border-radius: 0; }
+body.dashboard-shell .pw-observation > div:first-child { display: block; min-width: 0; }
+.pw-hero-meta { font-size: 11px; color: #64748b; margin-bottom: 6px; line-height: 1.6; }
+.pw-headline { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; }
+body.dashboard-shell .pw-headline h2 { margin: 0; font: 700 22px/1.35 Inter, "Microsoft YaHei", system-ui, sans-serif; letter-spacing: -.35px; }
+body.dashboard-shell .pw-observation p { font-size: 12px; margin: 0; line-height: 1.6; color: #64748b; }
+body.dashboard-shell .pw-observation > div:last-child { white-space: nowrap; text-align: right; flex: none; }
+body.dashboard-shell .pw-observation > div:last-child strong { display: inline; font: 700 34px/1.15 Inter, system-ui, sans-serif; letter-spacing: -.8px; }
+body.dashboard-shell :is(#prism-observation,#industry-observation) > [data-tone] strong { color: inherit; }
+body.dashboard-shell .pw-observation > div:last-child > span { display: inline; font-size: 12px; color: #64748b; }
+.pw-kpi-label { display: block; color: #64748b; font-size: 11px; margin-top: 5px; }
+.pw-badge { display: inline-flex; align-items: center; gap: 4px; width: fit-content; min-height: 20px; padding: 2px 7px; border: 1px solid #e2e8f0; border-radius: 4px; background: #f1f5f9; color: #64748b; font-size: 10px; line-height: 1.4; font-weight: 500; white-space: nowrap; }
+body.dashboard-shell [data-tone=rise] { color: #ef3027; }
+body.dashboard-shell [data-tone=safe] { color: #0d9488; }
+body.dashboard-shell .pw-badge[data-tone=rise] { background: #fff4f3; border-color: #fecaca; }
+body.dashboard-shell .pw-badge[data-tone=safe] { background: #f0fdfa; border-color: #b6e9df; }
+body.dashboard-shell .pw-badge[data-tone=warning] { color: #ea580c; background: #fff7ed; border-color: #fed7aa; }
+.pw-details { padding: 12px 20px 14px; border-top: 1px solid #eff2f6; background: #f8fafc; }
+body.dashboard-shell .pw-date-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 11px; padding-bottom: 9px; border-bottom: 1px solid #eff2f6; font-size: 11px; color: #64748b; }
+body.dashboard-shell .pw-date-controls label { font-weight: 700; font-size: 12px; color: #0f172a; }
+body.dashboard-shell .pw-date-controls input { width: 140px; min-height: 28px; border-radius: 5px; border: 1px solid #cbd5e1; background: #fff; padding: 4px 8px; font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.2; color: #0f172a; }
+body.dashboard-shell .pw-card :is(#industry-snapshot,#prism-snapshot).pw-snapshot { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); align-items: start; padding: 0; margin: 0; gap: 0; border: 0; border-radius: 0; background: transparent; }
+.pw-snapshot > div { min-width: 0; padding: 2px 18px; border-right: 1px solid #e5e8ef; }
+.pw-snapshot > div:first-child { padding-left: 0; }
+.pw-snapshot > div:last-child { padding-right: 0; border: 0; }
+body.dashboard-shell .pw-snapshot h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 0 8px; color: #64748b; font-size: 11px; font-weight: 500; }
+body.dashboard-shell .pw-snapshot :is(.research-reading,.industry-research-reading) { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 7px; font-size: 12px; line-height: 1.5; }
+.pw-snapshot :is(.research-reading,.industry-research-reading) > span { color: #64748b; }
+body.dashboard-shell .pw-snapshot strong { display: inline; margin: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+body.dashboard-shell .pw-slider { display: flex; align-items: center; gap: 12px; padding: 11px 20px; border-top: 1px solid #eff2f6; font-size: 11px; color: #64748b; }
+.pw-slider label { white-space: nowrap; }
+body.dashboard-shell .pw-slider input { min-width: 0; flex: 1; padding: 0; height: 20px; min-height: 20px; accent-color: #2563eb; }
+.pw-slider-date { padding: 3px 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; color: #2563eb; white-space: nowrap; font-weight: 600; }
+body.dashboard-shell .pw-slider button { min-height: 28px; padding: 4px 9px; border: 1px solid #dbe3ef; border-radius: 5px; background: #fff; color: #0f172a; font-size: 11px; cursor: pointer; white-space: nowrap; }
+body.dashboard-shell .pw-charts .pw-charts-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 11px 20px; background: #fff; border: 0; border-bottom: 1px solid #eff2f6; border-radius: 10px 10px 0 0; }
+.pw-charts-toolbar .prism-time-state { margin-left: auto; font-size: 11px; }
+.pw-click-hint { font-size: 10px; color: #8492a6; }
+body.dashboard-shell .pw-charts-toolbar .prism-range-group { display: flex; width: auto; gap: 2px; padding: 3px; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 7px; }
+body.dashboard-shell .pw-charts-toolbar .prism-range-button { flex: none; min-width: 34px; min-height: 26px; margin: 0; padding: 4px 8px; background: transparent; border: 0; border-radius: 5px; color: #64748b; font-size: 11px; white-space: nowrap; }
+body.dashboard-shell .pw-charts-toolbar .prism-range-button.active { background: #fff; color: #0f172a; box-shadow: 0 1px 4px #0f172a12; }
+.pw-charts-toolbar :is(#industry-selected-date,#industry-unlock,#prism-selected-date,#prism-unlock) { display: none; }
+body.dashboard-shell :is(#prism-content,.dashboard-content) .pw-charts .pw-chart-row { position: relative; display: grid; grid-template-columns: 176px minmax(0,1fr); gap: 16px; margin: 0; padding: 14px 20px; background: #fff; border: 0; border-bottom: 1px solid #eff2f6; border-radius: 0; box-shadow: none; }
+.pw-chart-unit { position: absolute; top: 16px; right: 20px; font-size: 10px; color: #94a3b8; pointer-events: none; }
+body.dashboard-shell .pw-charts .pw-chart-row:last-child { border-bottom: 0; border-radius: 0 0 10px 10px; }
+.pw-chart-caption { min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 6px; padding-right: 14px; border-right: 1px solid #eff2f6; }
+body.dashboard-shell .pw-charts .pw-chart-caption h2 { margin: 0; font-size: 13px; font-weight: 700; line-height: 1.5; }
+.pw-chart-caption > strong { font: 700 23px/1.35 Inter, system-ui, sans-serif; letter-spacing: -.5px; }
+.pw-reading-unit { font-size: 11px; color: #64748b; letter-spacing: 0; font-weight: 400; white-space: nowrap; }
+.pw-chart-meta { color: #64748b; font-size: 11px; line-height: 1.5; }
+body.dashboard-shell :is(#prism-content,.dashboard-content) .pw-charts .pw-chart-row .chart { width: 100%; min-width: 0; height: 220px; }
+body.dashboard-shell .pw-cumulative { padding: 0; }
+.pw-cumulative > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px 20px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.pw-cumulative > summary::before { content: '›'; color: #64748b; font-size: 18px; }
+.pw-cumulative[open] > summary::before { transform: rotate(90deg); }
+.pw-cumulative > summary::marker { content: ''; }
+.pw-cumulative > summary::-webkit-details-marker { display: none; }
+.pw-cumulative-readings { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+.pw-cumulative-readings > span:not(.pw-badge) { color: #94a3b8; font-size: 10px; }
+body.dashboard-shell :is(#prism-content,.dashboard-content) .pw-cumulative .chart-panel { margin: 0; padding: 16px; border: 0; border-top: 1px solid #eff2f6; border-radius: 0; box-shadow: none; }
+body.dashboard-shell .pw-cumulative .chart { height: 260px; }
+body.dashboard-shell .industry-basis { color: #8492a6; font-size: 11px; line-height: 1.7; }
+body.dashboard-shell #industry-status { font-size: 12px; color: #64748b; margin: 0 0 12px; }
+body.dashboard-shell #industry-status[hidden] { display: none; }
+body.dashboard-shell #prism-data-panel { margin-top: 14px; border-radius: 10px; box-shadow: none; }
+
+@container prism-workspace (max-width: 960px) {
+  body.dashboard-shell .pw-card :is(#industry-snapshot,#prism-snapshot).pw-snapshot { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 0; }
+  .pw-snapshot > div:nth-child(3) { padding-left: 0; }
+  .pw-snapshot > div:nth-child(2) { border: 0; }
+  .pw-chart-caption > strong { font-size: 20px; }
+  body.dashboard-shell :is(#prism-content,.dashboard-content) .pw-charts .pw-chart-row { grid-template-columns: 145px minmax(0,1fr); }
+  .pw-click-hint { display: none; }
+}
+@container prism-workspace (max-width: 600px) {
+  body.dashboard-shell :is(#industry-observation,#prism-observation).pw-observation { flex-wrap: wrap; padding: 16px; }
+  body.dashboard-shell .pw-headline h2 { font-size: 19px; }
+  body.dashboard-shell .pw-observation > div:last-child { text-align: left; }
+  .pw-details { padding: 12px 16px; }
+  body.dashboard-shell .pw-slider { flex-wrap: wrap; padding: 10px 16px; gap: 8px; }
+  .pw-slider label { width: 100%; }
+  .pw-slider-date { font-size: 10px; }
+  body.dashboard-shell .pw-charts .pw-charts-toolbar { padding: 10px 12px; gap: 8px; }
+  .pw-charts-toolbar .prism-time-state { margin: 0; white-space: normal; }
+  body.dashboard-shell :is(#prism-content,.dashboard-content) .pw-charts .pw-chart-row { grid-template-columns: minmax(0,1fr); gap: 8px; padding: 14px 10px; }
+  .pw-chart-caption { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 6px 10px; padding: 0 4px; border: 0; }
+  .pw-chart-caption h2 { width: 100%; }
+  .pw-chart-unit { display: none; }
+  .pw-chart-caption .pw-chart-meta { margin-right: auto; }
+  .pw-cumulative > summary { padding: 12px 14px; }
+  .pw-cumulative-readings { flex-wrap: wrap; margin-left: 0; }
+}
+@container prism-workspace (max-width: 380px) {
+  body.dashboard-shell .pw-card :is(#industry-snapshot,#prism-snapshot).pw-snapshot { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .pw-snapshot > div { padding: 0; border: 0; }
+  body.dashboard-shell .pw-slider input { flex-basis: 100%; }
+}
+@media(max-width: 1100px) {
+  body.dashboard-shell:is(.industry-research,.prism-active) .app-topbar .page-heading { flex-basis: auto; }
+  .pw-benchmark { display: none; }
+}
+@media(max-width: 700px) {
+  body.dashboard-shell:is(.industry-research,.prism-active) .dashboard-content { padding: 12px 10px; }
+  body.dashboard-shell:is(.industry-research,.prism-active) .app-topbar { padding: 8px 10px; }
+  body.dashboard-shell .app-topbar .pw-picker-trigger { width: 195px; }
+  .pw-picker-panel { position: fixed; top: var(--app-header-height); left: 70px; right: 10px; width: auto; }
+  body.dashboard-shell .app-topbar .pw-date-settings .control-panel { position: fixed; top: var(--app-header-height); left: 70px; right: 10px; width: auto; }
+  body.dashboard-shell .app-topbar .pw-stepper button { min-height: 30px; }
+  .pw-header-actions { justify-content: flex-start; }
+}
+
+/* Average readings use the same semantic color as the blue dashed chart series. */
+.pw-chart-meta.pw-average-reading { color: #2563eb; }

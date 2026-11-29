@@ -1,0 +1,36 @@
+.strength-selector { position:sticky; top:8px; z-index:30; padding:12px 16px; margin-bottom:14px; box-shadow:0 8px 24px rgba(24,49,89,.12); }
+.strength-update-button { align-self:center; white-space:nowrap; }
+.strength-update-status { margin:0 0 14px; padding:11px 15px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--muted); font-size:13px; }
+.strength-update-status[data-state="warning"] { border-color:#e9c88d; color:#8a5a11; }
+.strength-update-status[data-state="error"] { border-color:#e7b9b6; color:#a53630; }
+.strength-selector-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.strength-selector-head h2 { margin:0; font-size:15px; }
+.strength-selector-head>span { color:var(--muted); font-size:12px; font-weight:400; }
+.strength-search-label { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+.strength-search { width:min(280px,100%); min-height:38px; margin:10px 0 8px; padding:7px 11px; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--ink); font:inherit; }
+.strength-search:focus-visible { outline:3px solid var(--primary); outline-offset:2px; }
+.strength-tabs { display:flex; flex-wrap:nowrap; gap:8px; overflow-x:auto; padding:2px 2px 6px; scrollbar-width:thin; }
+.strength-tab { flex:none; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--ink); padding:8px 13px; font:inherit; white-space:nowrap; cursor:pointer; }
+.strength-tab:hover { border-color:#1e5dda; background:#eaf1ff; color:#173b78; }
+.strength-tab[aria-pressed="true"] { background:var(--primary); border-color:var(--primary); color:#fff; }
+.strength-tab:focus-visible,.strength-time-toolbar input:focus-visible,.strength-time-toolbar button:focus-visible { outline:3px solid var(--primary); outline-offset:2px; }
+.strength-time-toolbar { margin-bottom:14px; }
+.strength-time-toolbar .prism-range-button.active { background:#dfeaff; color:#1e5dda; }
+.strength-date-control { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; }
+.strength-date-control input { width:132px; min-height:30px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); font:inherit; }
+.strength-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:12px; }
+.strength-summary>div { background:#f8fafc; border:1px solid var(--line); border-radius:12px; padding:12px 16px; min-width:0; }
+.strength-summary span { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+.strength-summary strong { display:block; color:var(--ink); font-size:20px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.strength-status { min-height:20px; margin:0 0 12px; color:var(--muted); font-size:13px; }
+.strength-chart-panel { min-width:0; margin-bottom:14px; }
+.strength-chart-panel .panel-heading p { color:var(--muted); }
+.strength-primary-charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+.strength-primary-charts .strength-chart-panel { margin-bottom:0; }
+.strength-chart { width:100%; height:320px; }
+.strength-all-chart { height:440px; }
+.strength-ranking-chart { width:100%; height:960px; }
+.strength-basis { color:var(--muted); font-size:13px; line-height:1.6; margin:0 0 20px; }
+@media(max-width:900px) { .strength-selector { top:56px; } }
+@media(max-width:900px) { .strength-primary-charts { grid-template-columns:1fr; } }
+@media(max-width:700px) { .strength-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } .strength-summary>div:last-child strong { font-size:15px; white-space:normal; } .strength-tab { font-size:13px; padding:7px 10px; } .strength-selector-head { align-items:flex-start; } .strength-selector-head>span { text-align:right; } .strength-search { width:100%; } .strength-chart { height:280px; } .strength-all-chart { height:380px; } .strength-ranking-chart { height:840px; } }

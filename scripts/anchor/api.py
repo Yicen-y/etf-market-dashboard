@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from scripts.config import DATA_ROOT
-from scripts.anchor.domain import indicators, compare_indexes
+from scripts.anchor.domain import indicators, compare_indexes, standard_deviation_channel
 from scripts.anchor.strategy import dca_states, rebalance_events
 from scripts.anchor.backtest import run_backtest
 from scripts.anchor.research import lagged_quantiles, walk_forward
@@ -18,8 +18,76 @@ from scripts.config import DATABASE_PATH
 from scripts.storage import read_nikkei_anchor_records
 
 router = APIRouter(prefix='/api/anchor', tags=['anchor'])
-NAMES = {'H20903': '中证A股全收益指数', 'H00922': '中证红利全收益指数'}
+NAMES = {
+    'H20903': '中证A股全收益指数', 'H00922': '中证红利全收益指数',
+    'H00821': '沪深300红利全收益指数', 'H00918': '沪深300成长全收益指数',
+    '932000CNY010': '中证2000全收益指数', 'H20180': '中证银行全收益指数',
+    'H20035': '沪深300非银金融全收益指数',
+}
+# The original "all" endpoint is a two-index comparison contract.
+LEGACY_COMPARE_CODES = ('H20903', 'H00922')
 NIKKEI_CODE = 'NKY225_TEMP'
+WIND_ALL_A_CODE = '881001.WI'
+
+
+def get_wind_all_a_metrics(window, upper, lower):
+    """Read the calendar-checked Wind All A point series without publishing it."""
+    try:
+        with sqlite3.connect(DATABASE_PATH.resolve().as_uri() + '?mode=ro', uri=True) as connection:
+            check = connection.execute(
+                "SELECT check_id,calendar_sha256,calendar_dates_json,calendar_source,checked_at "
+                "FROM wind_index_calendar_checks WHERE wind_code=? AND status='PASS' "
+                "ORDER BY end_date DESC,checked_at DESC LIMIT 1", (WIND_ALL_A_CODE,)
+            ).fetchone()
+            if check is None:
+                raise ValueError('缺少已通过的万得全A交易日历核验')
+            check_id, digest, calendar_json, calendar_source, checked_at = check
+            if check_id != digest or hashlib.sha256(calendar_json.encode()).hexdigest() != digest:
+                raise ValueError('万得全A交易日历哈希不一致')
+            source_dates = json.loads(calendar_json)
+            if not isinstance(source_dates, list) or any(
+                not isinstance(day, str) or len(day) != 10 or
+                datetime.strptime(day, '%Y-%m-%d').strftime('%Y-%m-%d') != day
+                for day in source_dates
+            ):
+                raise ValueError('万得全A交易日历格式无效')
+            calendar = [day.replace('-', '') for day in source_dates]
+            if not calendar or calendar != sorted(set(calendar)):
+                raise ValueError('万得全A交易日历无效')
+            records = connection.execute(
+                "SELECT p.trade_date,p.close_value,b.fetched_at "
+                "FROM wind_index_daily_prices p "
+                "JOIN wind_index_kline_batches b ON b.batch_id=p.batch_id "
+                "WHERE p.wind_code=? AND p.verification_status='PASS' "
+                "AND p.calendar_check_id=? AND p.trade_date<=? ORDER BY p.trade_date",
+                (WIND_ALL_A_CODE, check_id, source_dates[-1])
+            ).fetchall()
+        observations = {day.replace('-', ''): float(value) for day, value, _ in records}
+        if not observations:
+            raise ValueError('没有已通过日历核验的万得全A点位')
+        rows = indicators(calendar, observations, window, upper, lower)
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=f'万得全A数据不可用：{exc}') from exc
+    missing = [row['tradeDate'] for row in rows if row['close'] is None]
+    anomalies = []
+    previous = None
+    for row in rows:
+        value = row['close']
+        if previous is not None and value is not None and abs(value / previous - 1) > .10:
+            anomalies.append({'tradeDate': row['tradeDate'], 'dailyChange': value / previous - 1,
+                              'status': 'WARNING', 'reason': '单日变动超过10%，需要核验'})
+        previous = value
+    item = {'name': '万得全A指数点位', 'return_type': 'unverified',
+            'provenance': 'WIND_MCP_CALENDAR_PASS_RETURN_TYPE_UNCONFIRMED',
+            'missing_dates': missing, 'blocked_dates': missing,
+            'open_quality_issues': [], 'anomalies': anomalies, 'rows': rows,
+            'dca': [], 'rebalanceEvents': []}
+    return {'snapshot_id': None, 'updated_at': records[-1][2],
+            'calendar_reference': calendar_source,
+            'calendar_checked_at': checked_at, 'rsi_method': 'wilder_v1',
+            'window': window, 'upper_pct': upper, 'lower_pct': lower,
+            'indexes': {WIND_ALL_A_CODE: item},
+            'data_note': 'Wind MCP 881001.WI 指数点位；交易日历核验通过。原始响应未自证收益口径，不能视为已确认的全收益指数。'}
 
 
 def get_nikkei_metrics(window, upper, lower):
@@ -91,7 +159,7 @@ def get_metrics(code, window, upper, lower):
         raise HTTPException(status_code=503, detail=f'交易日历日期无效：{exc}') from exc
     result = {}
     calendar_days = set(calendar)
-    for symbol in NAMES if code == 'all' else [code]:
+    for symbol in LEGACY_COMPARE_CODES if code == 'all' else [code]:
         obs = {}
         outside_calendar_dates = []
         for row in data.get('flatRecords', []):
@@ -126,19 +194,26 @@ def get_metrics(code, window, upper, lower):
 
 
 @router.get('/metrics')
-def metrics(index_code: str = 'all', ma_window: int = Query(1250, ge=1, le=5000), upper_pct: float = Query(.15, ge=0, le=2), lower_pct: float = Query(.15, ge=0, le=1), base_date: str = Query(None, pattern=r'^\d{8}$')):
+def metrics(index_code: str = 'all', ma_window: int = Query(1250, ge=1, le=5000), upper_pct: float = Query(.15, ge=0, le=2), lower_pct: float = Query(.15, ge=0, le=1), base_date: str = Query(None, pattern=r'^\d{8}$'), channel: Literal['pct','std'] = 'pct', upper_sigma: float = Query(2,ge=0,le=20), lower_sigma: float = Query(2,ge=0,le=20)):
+    def decorate(result):
+        if channel == 'pct':
+            return result
+        return {**result, 'channel': 'std', 'upper_sigma': upper_sigma, 'lower_sigma': lower_sigma,
+                'indexes': {code: {**item, 'rows': standard_deviation_channel(item['rows'],ma_window,upper_sigma,lower_sigma)} for code,item in result['indexes'].items()}}
     if index_code == 'nikkei225':
-        return get_nikkei_metrics(ma_window, upper_pct, lower_pct)
+        return decorate(get_nikkei_metrics(ma_window, upper_pct, lower_pct))
+    if index_code == WIND_ALL_A_CODE:
+        return decorate(get_wind_all_a_metrics(ma_window, upper_pct, lower_pct))
     if index_code != 'all' and index_code not in NAMES:
         raise HTTPException(status_code=422, detail='不支持的指数代码')
     result = get_metrics(index_code, ma_window, upper_pct, lower_pct)
     if index_code == 'all':
-        series = {code: result['indexes'][code]['rows'] for code in NAMES}
+        series = {code: result['indexes'][code]['rows'] for code in LEGACY_COMPARE_CODES}
         try:
             result['comparison'] = compare_indexes(series, base_date or series['H20903'][0]['tradeDate'])
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return result
+    return decorate(result)
 
 
 @router.get('/data-quality')

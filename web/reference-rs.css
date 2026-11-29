@@ -1,0 +1,70 @@
+/* rs_v4 reference: compact controls, one KPI strip, stacked linked charts. */
+body.rs-lab { --primary:#2563eb; --text-primary:#0f172a; --text-secondary:#64748b; --border:#e5e8ef; background:#f4f6f9; color:#0f172a; font-variant-numeric:tabular-nums; }
+.rs-lab .workbench-location { display:none; }
+.rs-lab .rs-heading-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
+.rs-lab .rs-heading-actions select { min-width:160px; }
+.rs-lab .rs-heading-actions .strength-update-button { min-height:34px; padding:6px 12px; }
+.rs-lab .rs-controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; padding:12px 16px; margin-bottom:14px; }
+.rs-lab .prism-range-group,.rs-board-tabs { display:inline-flex; flex-wrap:wrap; gap:2px; padding:3px; background:#f1f4f8; border:1px solid #e5e8ef; border-radius:7px; }
+.rs-lab .prism-range-button,.rs-board-tabs button { border:0; border-radius:5px; background:transparent; min-height:28px; padding:5px 11px; color:#64748b; font:inherit; font-size:12px; cursor:pointer; }
+.rs-lab .prism-range-button.active,.rs-board-tabs button[aria-selected=true] { background:#fff; color:#0f172a; font-weight:650; box-shadow:0 1px 3px #0f172a0a; }
+.rs-lab #strength-view-range { color:#64748b; font-size:12px; }
+.rs-lab .rs-observation { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-left:auto; font-size:12px; }
+.rs-lab .rs-ranking-control { display:flex; align-items:center; gap:6px; }
+.rs-lab :is(.rs-controls input,.rs-controls select,.rs-controls button:not(.prism-range-button)) { font:inherit; font-size:12px; min-height:32px; border:1px solid #e0e6ef; border-radius:6px; padding:5px 8px; color:#0f172a; background:white; }
+.rs-lab #strength-observation-date { display:none; }
+.rs-lab .strength-summary { display:grid; grid-template-columns:1.4fr .85fr .8fr 1.4fr; gap:0; padding:0; margin:0 0 14px; border:1px solid #e5e8ef; border-radius:10px; background:#fff; overflow:hidden; }
+.rs-lab .strength-summary>div { padding:15px 18px; min-width:0; border:0; border-right:1px solid #eff2f6; border-radius:0; background:transparent; }
+.rs-lab .strength-summary>div:last-child { border-right:0; }
+.rs-lab .strength-summary>div:nth-child(2) { background:#eff6ff; }
+.rs-lab .strength-summary strong { font-size:24px; font-weight:700; line-height:1.25; color:#0f172a; white-space:normal; overflow:visible; }
+.rs-lab .strength-summary .rs-name-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:0 0 6px; }
+.rs-lab #strength-name { font-size:18px; }
+.rs-lab .rs-close-tag { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border:1px solid #e5e8ef; border-radius:4px; background:#f1f4f8; font-size:12px; margin:0; color:#0f172a; }
+.rs-lab #rs-close { font-size:12px; white-space:nowrap; }
+.rs-lab #rs-identity { font-size:12px; font-weight:400; color:#64748b; }
+.rs-lab #strength-score { font-size:28px; color:#2563eb; }
+.rs-lab #strength-components { display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }
+.rs-lab #strength-components span { display:inline-flex; align-items:center; gap:4px; padding:4px 7px; margin:0; border:1px solid #e5e8ef; border-radius:5px; background:#f1f4f8; color:#0f172a; font-size:13px; font-weight:650; white-space:nowrap; }
+.rs-lab #strength-components span::before { content:attr(data-period); color:#64748b; font-size:10px; font-weight:600; }
+.rs-lab .strength-primary-charts { display:flex; flex-direction:column; align-items:stretch; gap:0; padding:0 18px; margin-bottom:14px; }
+.rs-lab .strength-primary-charts .panel { width:100%; margin:0; padding:16px 0 4px; border:0; border-radius:0; box-shadow:none; background:transparent; }
+.rs-lab .strength-primary-charts .panel + .panel { border-top:1px solid #eff2f6; }
+.rs-lab .strength-primary-charts .panel-heading { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:6px 16px; margin:0 0 4px; }
+.rs-lab .panel-heading h2,.rs-lab .rs-board-heading h2 { font-size:14px; font-weight:650; margin:0; }
+.rs-lab .panel-heading p,.rs-lab .rs-board-heading p { font-size:12px; color:#64748b; margin:3px 0 0; }
+.rs-lab .strength-primary-charts .strength-chart { height:230px; }
+.rs-lab .chart-legend-mini { display:flex; flex-wrap:wrap; gap:12px; font-size:12px; color:#64748b; }
+.rs-lab .chart-legend-mini span { display:inline-flex; align-items:center; gap:4px; }
+.rs-lab .chart-legend-mini i { width:14px; height:2px; background:var(--swatch); }
+.rs-lab .rs-board { margin:0 0 14px; padding:16px 18px; min-width:0; }
+.rs-lab .rs-board-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:14px; }
+.rs-lab .rs-board [role=tabpanel] { padding:0; margin:0; background:transparent; border:0; border-radius:0; box-shadow:none; }
+.rs-lab [hidden] { display:none!important; }
+.rs-lab .strength-ranking-chart { height:820px; }
+.rs-lab #rs-shift-context { font-size:12px; color:#64748b; margin:0 0 10px; }
+.rs-lab .rs-matrix-legend { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:10px; color:#64748b; font-size:12px; }
+.rs-lab .table-wrap { overflow:auto; }
+.rs-lab :is(#rs-matrix,#rs-shifts) { width:100%; border-collapse:collapse; font-size:13px; }
+.rs-lab :is(#rs-matrix,#rs-shifts) :is(td,th) { padding:10px 12px; border-bottom:1px solid #eff2f6; text-align:right; white-space:nowrap; }
+.rs-lab :is(#rs-matrix,#rs-shifts) th { background:#f8fafc; font-weight:600; color:#64748b; }
+.rs-lab #rs-matrix :is(td,th):nth-child(2),.rs-lab #rs-shifts :is(td,th):first-child { text-align:left; }
+.rs-lab :is(#rs-matrix,#rs-shifts) button { padding:0; border:0; background:transparent; color:inherit; font:inherit; font-weight:550; cursor:pointer; }
+.rs-lab :is(#rs-matrix,#rs-shifts) tbody tr:hover { background:#f8fafc; }
+.rs-lab .rs-selected { outline:2px solid #93c5fd; outline-offset:-2px; background:#eff6ff; }
+.rs-lab .rs-context { padding:12px 16px; font-size:12px; color:#64748b; line-height:1.7; }
+.rs-lab .rs-context summary { cursor:pointer; color:#475569; }
+.rs-lab .rs-context p { margin:8px 0; }
+.rs-lab #strength-status { font-size:12px; margin:8px 0; }
+.rs-lab #strength-source-badge { color:#475569; font-size:12px; }
+.rs-lab #strength-source-badge[data-state=error] { color:#b42318; }
+.rs-lab #rs-error { padding:10px 14px; border:1px solid #fecaca; border-radius:6px; background:#fef2f2; color:#b42318; font-size:13px; }
+.rs-lab :focus-visible { outline:2px solid #2563eb; outline-offset:3px; }
+@media(max-width:1150px) { .rs-lab .strength-summary { grid-template-columns:1.2fr .8fr .8fr 1.2fr; } .rs-lab .strength-summary>div { padding:14px 12px; } .rs-lab .rs-observation { margin-left:0; } }
+@media(max-width:700px) { .rs-lab .rs-controls { padding:12px; } .rs-lab .rs-observation { width:100%; } .rs-lab .rs-ranking-control { flex-wrap:wrap; } .rs-lab #strength-ranking-type { max-width:160px; } .rs-lab .strength-summary { grid-template-columns:1fr 1fr; } .rs-lab .strength-summary>div { border-bottom:1px solid #eff2f6; padding:12px; } .rs-lab .strength-summary>div:nth-child(2n) { border-right:0; } .rs-lab .strength-summary>div:nth-child(n+3) { border-bottom:0; } .rs-lab .strength-primary-charts { padding:0 12px; } .rs-lab .strength-primary-charts .strength-chart { height:235px; } .rs-lab .rs-board { padding:14px 12px; } .rs-lab .rs-board-tabs { width:100%; } .rs-board-tabs button { flex:1; padding:7px 4px; } .rs-lab .rs-heading-actions label { display:none; } .rs-lab .strength-ranking-chart { height:850px; } }
+
+/* Keep industry selection beside the section title, separate from update actions. */
+.rs-lab .rs-industry-picker { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; font-size:12px; }
+.rs-lab .rs-industry-picker label { white-space:nowrap; }
+body.rs-lab.dashboard-shell .app-topbar .rs-industry-picker select { min-width:0; width:180px; max-width:100%; }
+@media(max-width:700px) { body.rs-lab.dashboard-shell .app-topbar .rs-industry-picker { flex-wrap:wrap; } body.rs-lab.dashboard-shell .app-topbar .rs-industry-picker select { width:160px; } }

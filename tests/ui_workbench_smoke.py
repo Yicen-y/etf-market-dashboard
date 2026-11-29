@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 PAGES = (
     "overview.html", "data-center.html", "index.html?strategy=prism",
     "fund-flow.html", "anchor.html", "dividend-research.html",
-    "dividend.html?type=STOCK", "settings.html",
+    "dividend-research.html", "settings.html",
 )
 WIDTHS = (375, 768, 1024, 1440)
 
@@ -48,7 +48,7 @@ def main():
                     "errors": errors[:2],
                 }
                 results.append(result)
-                if width in (375, 1440) and route in ("overview.html", "index.html?strategy=prism", "fund-flow.html", "dividend.html?type=STOCK"):
+                if width in (375, 1440) and route in ("overview.html", "index.html?strategy=prism", "fund-flow.html", "dividend-research.html"):
                     name = route.split("?")[0].removesuffix(".html")
                     page.screenshot(path=str(out / f"{name}-{width}.png"), full_page=False)
                 page.close()

@@ -152,7 +152,7 @@ def _attempt(db: sqlite3.Connection, code: str, request_start: str, end: str, st
 def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
          overlap_days: int = 7, full: bool = False,
          fetcher=_fetch, calendar_fetcher=fetch_exchange_trading_dates, dry_run=False,
-         task_id: str | None = None) -> list[dict]:
+         task_id: str | None = None, skip_verified: bool = False) -> list[dict]:
     if overlap_days < 1:
         raise ValueError("overlap_days must be positive")
     datetime.strptime(start, "%Y%m%d")
@@ -164,8 +164,20 @@ def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
     for code, _, _ in INDICES:
         latest = max(existing.get(code, {}), default=None)
         windows[code] = max(start, (datetime.strptime(latest, "%Y%m%d") - timedelta(days=overlap_days)).strftime("%Y%m%d")) if latest and not full else start
-    calendar = set(calendar_fetcher(min(windows.values()), end))
-    if not calendar:
+    ready = set()
+    if skip_verified and not full and database.is_file():
+        with sqlite3.connect(database) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='industry_total_return_attempts'").fetchone():
+                for code in windows:
+                    if end not in existing.get(code, {}):
+                        continue
+                    last = db.execute("""SELECT state FROM industry_total_return_attempts
+                        WHERE index_code=? ORDER BY completed_at DESC,rowid DESC LIMIT 1""", (code,)).fetchone()
+                    if last and last[0] in {"SUCCESS", "NO_NEW_DATA"}:
+                        ready.add(code)
+    pending = [begin for code, begin in windows.items() if code not in ready]
+    calendar = set(calendar_fetcher(min(pending), end)) if pending else set()
+    if pending and not calendar:
         raise ValueError("exchange trading calendar is unavailable")
     summary = []
     if not dry_run:
@@ -173,6 +185,10 @@ def sync(database: Path = DATABASE_PATH, *, start: str = "20190101", end: str,
         with sqlite3.connect(database) as db:
             db.executescript(SCHEMA)
     for code, name, category in INDICES:
+        if code in ready:
+            summary.append({"code": code, "name": name, "state": "NO_NEW_DATA", "last": end,
+                            "reasonCode": "ALREADY_VERIFIED", "added": 0, "revised": 0})
+            continue
         request_start = windows[code]
         started_at = datetime.now(timezone.utc).isoformat()
         result = None

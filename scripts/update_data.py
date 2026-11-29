@@ -15,6 +15,7 @@ from typing import Callable, Optional
 from .config import DATA_PATH, DATABASE_PATH, INDEX_DATA_PATH, INDEXES, INDEX_INCEPTION_DATES, INDEX_START_DATE, PRODUCT_START_DATES, PRODUCTS, START_DATE, STRATEGIES
 from .fetch_data import current_end_date, fetch_csi_total_return_history, fetch_exchange_trading_dates, fetch_index_history, fetch_index_history_etfirst, fetch_index_history_official, fetch_product_history, FetchResult, validate_fetch_result
 from .validate_data import validate_index_records, validate_records
+from .evidence_paths import evidence_matches
 from .storage import activate_snapshot, assert_market_commit_matches_snapshot, commit_market_release, init_reliability_schema, inspect_release, market_fingerprint, read_index_records, read_records, record_observations, record_quality_issues, record_release_failure, record_release_manifest, recover_prepared_release, publish_snapshot, save_raw_payload
 from .nontrading_candidates import is_retired_nontrading_candidate
 from .nikkei_anchor_sync import sync_nikkei_anchor
@@ -168,8 +169,7 @@ def extend_exchange_dates_from_issuer(database: Path, exchange_dates: list[str],
         for day, code, raw_path, digest in rows:
             if datetime.strptime(day, "%Y%m%d").weekday() >= 5 or not raw_path or not digest:
                 continue
-            path = Path(raw_path)
-            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+            if evidence_matches(Path(database).parent, raw_path, digest):
                 seen.setdefault(day, set()).add(code)
     return sorted(set(exchange_dates) | {day for day, codes in seen.items() if len(codes) >= 2})
 
@@ -328,7 +328,7 @@ def _exclusive_update(data_root: Path):
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
+def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, include_nikkei: bool = True, reuse_verified_indexes: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
     if not require_reference_verification:
         raise ValueError("reference verification is required for formal market releases")
     with _exclusive_update(DATA_PATH.parent):
@@ -339,7 +339,7 @@ def update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_da
             diagnosis = inspect_release(DATA_PATH.parent, DATABASE_PATH)
             if diagnosis["state"] != "CONSISTENT":
                 raise RuntimeError(f"published market is inconsistent: {diagnosis.get('reason', diagnosis['state'])}")
-        return _update_dataset(path, api_key, end_date, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification, task_id=task_id)
+        return _update_dataset(path, api_key, end_date, include_nikkei=include_nikkei, reuse_verified_indexes=reuse_verified_indexes, h00922_only=h00922_only, index_only=index_only, progress=progress, require_reference_verification=require_reference_verification, task_id=task_id)
 
 
 def reported_source_issues(issues: list[dict]) -> list[dict]:
@@ -433,7 +433,7 @@ def legacy_h00922_recheck_dates(database: Path) -> list[str]:
     return [day for day, _price, source in prices if source != "CSI official HTTP" or day not in certified]
 
 
-def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
+def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_date: Optional[str] = None, *, h00922_only: bool = False, index_only: bool = False, include_nikkei: bool = True, reuse_verified_indexes: bool = False, progress: Callable[[str], None] | None = None, require_reference_verification: bool = True, task_id: str | None = None) -> dict:
     if not require_reference_verification:
         raise ValueError("reference verification is required for formal market releases")
     emit = progress or (lambda _stage: None)
@@ -544,9 +544,15 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
     index_end = fetch_end if index_only else index_refresh_end_date(
         effective_end, existing_indexes, fetch_end, require_reference_verification)
     emit("FETCHING")
-    exchange_dates = normalize_exchange_trading_dates(
-        fetch_exchange_trading_dates(INDEX_START_DATE, index_end)
-    )
+    if reuse_verified_indexes:
+        published_indexes = read_dataset(DATA_PATH.parent, read_manifest(DATA_PATH.parent), "index")
+        if published_indexes.get("latestTradeDate", "") < index_end:
+            raise ValueError("Published indexes do not cover the requested end date")
+        exchange_dates = published_indexes["tradingCalendar"]["dates"]
+    else:
+        exchange_dates = normalize_exchange_trading_dates(
+            fetch_exchange_trading_dates(INDEX_START_DATE, index_end)
+        )
     if not exchange_dates:
         raise ValueError("交易所交易日历为空")
     if require_reference_verification:
@@ -562,6 +568,8 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
         and not is_index_date_valid_for_calendar(row["indexCode"], row["tradeDate"], exchange_date_set)
     ]
     for code in INDEXES:
+        if reuse_verified_indexes:
+            continue
         if h00922_only and code != "H00922":
             continue
         inception = INDEX_INCEPTION_DATES.get(code, INDEX_START_DATE)
@@ -824,7 +832,7 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
                                          if issue["issue_code"] == "SOURCE_TRAILING_UNAVAILABLE"
                                          or issue["issue_code"].startswith("REFERENCE_GATE_")])
         try:
-            nikkei_sync = sync_nikkei_anchor()
+            nikkei_sync = sync_nikkei_anchor() if include_nikkei else {}
         except Exception as exc:
             nikkei_sync = {"status": "ERROR", "message": str(exc), "error_type": type(exc).__name__}
         return {"etfCount": len(PRODUCTS), "indexCount": len(INDEXES),
@@ -894,7 +902,7 @@ def _update_dataset(path: Path = DATA_PATH, api_key: Optional[str] = None, end_d
             issue_resolution = {"status": "ERROR", "error_type": type(error).__name__}
     emit("PUBLISHED")
     try:
-        nikkei_sync = sync_nikkei_anchor()
+        nikkei_sync = sync_nikkei_anchor() if include_nikkei else {}
     except Exception as exc:
         # The temporary overseas series must not block publication of the
         # project's existing ETF and CSI index snapshot.

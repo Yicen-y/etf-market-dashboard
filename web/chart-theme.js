@@ -121,6 +121,6 @@
     formatSharesWan,
     axisTooltip,
     createBaseChartOption,
-    init(element) { return global.echarts.init(element, THEME_NAME); },
+    init(element, options) { return global.echarts.init(element, THEME_NAME, options); },
   };
 })(window);

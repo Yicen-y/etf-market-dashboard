@@ -2,26 +2,37 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1"><script src="ui-bootstrap.js?v=20261129-style-prism"></script><script src="reading-ui.js?v=20261126-reading2"></script>
   <title>行业轮动 · 三棱镜策略</title>
-  <link rel="stylesheet" href="theme.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="ui-components.css?v=20261115-hierarchy1">
+  <link rel="stylesheet" href="theme.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="ui-components.css?v=20261122-component-fixes1">
   <link rel="stylesheet" href="styles.css?v=20261115-etf-index-split1">
   <link rel="stylesheet" href="industry-rotation.css?v=20261118-4">
+  <link rel="stylesheet" href="dashboard-update.css?v=20261121-1">
   <script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, svg: { fontCache: "global" } };</script>
   <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
   <script src="echarts.min.js"></script>
-  <script src="chart-theme.js"></script>
+  <script src="chart-theme.js?v=20261126-clear1"></script>
+  <link rel="stylesheet" href="workbench-ui.css?v=20261122-3">
+<link rel="stylesheet" href="dashboard-shell.css?v=20261126-1">
+<link rel="stylesheet" href="prism-workspace.css?v=20261126-ma3">
+<link rel="stylesheet" href="ui-cohesion.css?v=20261129-guide-emphasis">
+<link rel="stylesheet" href="page-exports.css?v=20261128-export1"><script src="report-capture.js?v=20261128-export1" defer></script><script src="page-exports.js?v=20261128-export1" defer></script>
 </head>
-<body>
+<body class="industry-research">
   <main class="dashboard-layout shell app-layout">
     <aside data-dashboard-navigation data-active-section="industry-rotation"></aside>
     <div class="dashboard-content content-column">
       <header class="page-hero hero bento-hero">
-        <div class="page-heading"><p class="eyebrow">三棱镜策略 · 行业轮动</p><h1>行业与红利相对万得全A</h1>
+        <div class="page-heading"><p class="eyebrow">三棱镜策略 · 行业轮动</p><h1>行业轮动／行业三棱镜</h1>
           <p class="subline">选择一个行业或中证红利全收益指数，在四张同步图中观察累计收益、相对比值、40 日收益差和 RSI。</p>
-          <button id="industry-guide-button" class="button ui-button industry-guide-button" type="button">策略说明 · 五种常见用法</button></div>
+          </div>
+        <div class="industry-header-actions">
+          <button id="industry-guide-button" class="button ui-button industry-guide-button" type="button">策略说明 · 五种常见用法</button>
+          <button class="ui-button ui-button--primary dashboard-update-button" data-dashboard-update="industry_total_return,wind_all_a" type="button" title="更新本板块所用的行业全收益与万得全A；不更新股息率">更新本板块</button>
+        </div>
       </header>
+      <p class="dashboard-update-status" data-dashboard-update-status role="status" aria-live="polite" hidden></p>
       <section class="panel industry-panel" aria-labelledby="industry-tabs-title">
         <h2 id="industry-tabs-title">选择指数 <small>左右滚动查看更多</small></h2>
         <div id="industry-tabs" class="industry-tabs" role="group" aria-label="行业及红利指数，可横向滚动">正在加载指数…</div>
@@ -57,7 +68,11 @@
       <div id="industry-guide-content" class="guide-content"></div>
     </div>
   </section>
-  <script src="navigation.js?v=20261118-industry1"></script>
-  <script src="industry-rotation.js?v=20261118-6"></script>
-</body>
+  <script src="navigation.js?v=20261129-research-nav"></script>
+  <script src="dashboard-update.js?v=20261129-research-nav"></script>
+  <script src="prism-workspace.js?v=20261128-rsi50"></script>
+  <script src="industry-research.js?v=20261126-heading2"></script>
+  <script src="industry-rotation.js?v=20261129-guide-emphasis"></script>
+<script src="workbench-ui.js?v=20261126-reading2" defer></script>
+<script src="ui-interactions.js?v=20261126-1" defer></script></body>
 </html>

@@ -12,6 +12,7 @@ from ..db import init_fund_flow_schema, open_fund_flow_connection, seed_default_
 from ..models import RawETFRecord, RawNAVRecord
 from ..providers.base import NavProvider, ProviderUnavailable, ShareProvider, now_iso
 from .persistence import rebuild_materialized
+from .availability import source_coverage, expected_source_date
 
 
 @dataclass
@@ -22,6 +23,7 @@ class SyncReport:
     provider_status: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     metrics: list[dict] = field(default_factory=list)
+    source_coverage: dict = field(default_factory=dict)
 
 
 def calculate_flow_yi(current: RawETFRecord, previous: RawETFRecord | None) -> float | None:
@@ -172,6 +174,16 @@ def sync_recent(
                     report.metrics.append({"etf_code": code, "trade_date": row.effective_trade_date.isoformat(), "net_flow_yi": flow})
                     previous = row
     materialized = rebuild_materialized(db_path, codes)
+    with closing(open_fund_flow_connection(db_path)) as connection:
+        report.source_coverage = source_coverage(connection, codes)
+        expected_day = expected_source_date(connection, db_path.parent, end)
+    for code, coverage in report.source_coverage.items():
+        share_day = coverage['latestShareDate']
+        nav_day = coverage['latestNavDate']
+        if expected_day and (share_day is None or share_day < expected_day):
+            report.warnings.append(f'{code}：预期交易日 {expected_day}，份额仅到 {share_day or "暂无记录"}；该日尚不能计算净申赎。')
+        elif expected_day and nav_provider is not None and (nav_day is None or nav_day < expected_day):
+            report.warnings.append(f'{code}：预期交易日 {expected_day}，单位净值仅到 {nav_day or "暂无记录"}；该日尚不能计算净申赎。')
     report.warnings.extend([] if materialized["metricCount"] else ["no metrics materialized; raw data may be unavailable"])
     return report
 

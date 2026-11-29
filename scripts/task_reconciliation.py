@@ -89,10 +89,10 @@ def _wind_attempts(db: sqlite3.Connection, task_id: str, tables: set[str]) -> li
         matching = (db.execute("""SELECT COUNT(*) FROM wind_index_daily_prices
             WHERE wind_code='881001.WI' AND batch_id=? AND verification_status='PASS'""",
             (digest,)).fetchone()[0] if batch_ok else 0)
-        if state == "SUCCESS":
+        if state in {"SUCCESS", "PARTIAL_SUCCESS"}:
             reconciliation = ("MATCH" if inserted > 0 and matching >= inserted and latest >= recorded_latest
                               else "RECONCILIATION_REQUIRED")
-            outcome = "SUCCESS" if reconciliation == "MATCH" else "RECONCILIATION_REQUIRED"
+            outcome = state if reconciliation == "MATCH" else "RECONCILIATION_REQUIRED"
         elif state == "NO_NEW_DATA":
             reconciliation = "MATCH" if latest and inserted == 0 else "UNCONFIRMABLE"
             outcome = "NO_NEW_DATA" if reconciliation == "MATCH" else "RECONCILIATION_REQUIRED"
@@ -207,12 +207,17 @@ def inspect_task(data_root: Path, database: Path, task_id: str) -> dict:
         if row["reconciliation"] not in {"MATCH", "MATCH_SUPERSEDED"}:
             continue
         if not report:
-            row["reconciliation"] = ("COMMITTED_REPORT_MISSING" if row["audit_state"] == "SUCCESS"
+            row["reconciliation"] = ("COMMITTED_REPORT_MISSING" if row["audit_state"] in {"SUCCESS", "PARTIAL_SUCCESS"}
                                      else "UNREPORTED_ATTEMPT")
         elif row["audit_state"] == "SUCCESS":
             if report["state"] == "FAILED":
                 row["reconciliation"] = "COMMITTED_REPORT_FAILED"
             elif report["state"] not in {"PUBLISHED", "UPDATED"}:
+                row["reconciliation"] = "RECONCILIATION_REQUIRED"
+        elif row["audit_state"] == "PARTIAL_SUCCESS":
+            if report["state"] == "FAILED":
+                row["reconciliation"] = "COMMITTED_REPORT_FAILED"
+            elif report["state"] != "PARTIAL":
                 row["reconciliation"] = "RECONCILIATION_REQUIRED"
         elif (row["audit_state"] == "NO_NEW_DATA" and report["state"] != "NO_NEW_ROWS"
               or row["audit_state"] in {"FAILED", "PENDING_VERIFICATION"}
@@ -242,6 +247,7 @@ def inspect_task(data_root: Path, database: Path, task_id: str) -> dict:
     outcomes = [row["task_result"] for row in evidence]
     task_result = ("RECONCILIATION_REQUIRED" if any(row["reconciliation"] in
                    {"RECONCILIATION_REQUIRED", "UNCONFIRMABLE"} for row in evidence) else
+                   "PARTIAL_SUCCESS" if "PARTIAL_SUCCESS" in outcomes else
                    "PARTIAL_SUCCESS" if any(item in {"FAILED", "PENDING_VERIFICATION", "SKIPPED"} for item in outcomes)
                    and any(item in {"SUCCESS", "NO_NEW_DATA"} for item in outcomes) else
                    "PENDING_VERIFICATION" if "PENDING_VERIFICATION" in outcomes else
@@ -298,6 +304,22 @@ def repair_task(data_root: Path, database: Path, task_id: str) -> dict:
         set_job(data_root, task_id, state="SUCCEEDED",
                 stage="RECONCILED_COMMITTED" if result["task_result"] == "SUCCESS"
                       else "RECONCILED_NO_NEW_DATA")
+        result = inspect_task(data_root, database, task_id)
+    elif (result["reported_job_state"] == "FAILED" and result["task_result"] == "PARTIAL_SUCCESS"
+          and get_job_detail(data_root, task_id)["dataset"] == "wind_all_a"
+          and len(result["datasets"]) == 1
+          and result["datasets"][0]["audit_state"] == "PARTIAL_SUCCESS"
+          and result["datasets"][0]["reconciliation"] in
+          {"MATCH", "COMMITTED_REPORT_FAILED", "COMMITTED_REPORT_MISSING"}):
+        row = result["datasets"][0]
+        record_dataset_result(data_root, task_id, "wind_all_a", "万得全A", "PARTIAL",
+                              row["provider_id"], reason_code=row["reason_code"],
+                              records_added=row["records_added"],
+                              latest_date=row["effective_latest_date"],
+                              fetch_status="PARTIAL", verification_status="PASS",
+                              publication_status="PARTIAL", version=row["effective_version"])
+        set_job(data_root, task_id, state="PARTIAL", stage="RECONCILED_PARTIAL",
+                publication_status="PARTIAL")
         result = inspect_task(data_root, database, task_id)
     return result
 

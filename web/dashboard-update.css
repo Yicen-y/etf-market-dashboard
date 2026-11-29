@@ -1,0 +1,6 @@
+.dashboard-update-button { align-self: center; white-space: nowrap; }
+.dashboard-update-status { margin: 0 0 14px; padding: 11px 15px; border: 1px solid var(--line, var(--border)); border-radius: 10px; background: var(--surface); color: var(--muted, var(--text-secondary)); font-size: 13px; }
+.dashboard-update-status[data-state="warning"] { border-color: #e9c88d; color: #8a5a11; }
+.dashboard-update-status[data-state="error"] { border-color: #e7b9b6; color: #a53630; }
+.dashboard-update-status[hidden] { display: none; }
+@media (max-width: 700px) { .dashboard-update-button { white-space: normal; } }

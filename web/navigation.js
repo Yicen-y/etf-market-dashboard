@@ -35,6 +35,7 @@
     ["dividend-a-share", "中证红利 / 中证A股"],
     ["dividend-a-hk", "中证红利 / 港股通高股息"],
   ];
+  window.DashboardNavigation = {strategies};
   const storageKey = "etf-dashboard-navigation";
   const icon = (path) => `<svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
   const chartIcon = icon('<path d="M3 18h18M5 15l4-5 4 3 6-7"/>');
@@ -49,26 +50,16 @@
   function saveState(id, expanded) {
     const state = loadState();
     state[id] = expanded;
-    localStorage.setItem(storageKey, JSON.stringify(state));
-  }
-
-  function strategyMarkup(activeSection, activeStrategy) {
-    return strategies.filter(([id]) => id !== "dividend-growth").map(([id, label]) => {
-      const activeClass = activeSection === "rotation" && id === activeStrategy ? " active" : "";
-      return activeSection === "rotation"
-        ? `<button class="strategy-item${activeClass}" type="button" data-strategy="${id}"${current(Boolean(activeClass))}>${label}</button>`
-        : `<a class="strategy-item" data-strategy-link="${id}" href="./index.html?strategy=${id}">${label}</a>`;
-    }).join("");
+    try { localStorage.setItem(storageKey, JSON.stringify(state)); }
+    catch (_) { /* Navigation still works when browser storage is unavailable. */ }
   }
 
   function renderNavigation(root) {
     const activeSection = root.dataset.activeSection || "rotation";
     const params = new URLSearchParams(location.search);
     const activeStrategy = root.dataset.activeStrategy || params.get("strategy") || "dividend-growth";
-    const activeDividend = root.dataset.activeDividend || (params.get("type") === "STOCK" ? "STOCK" : "ETF");
     const saved = loadState();
-    const rotationOpen = activeSection === "rotation" || activeSection === "industry-rotation" || (saved.rotationItems ?? false);
-    const dividendOpen = ["dividend", "research", "bond-value"].includes(activeSection) || (saved.dividendItems ?? false);
+    const industryOpen = ["industry-rotation", "industry-strength"].includes(activeSection) || (saved.industryItems ?? false);
     root.classList.add("strategy-sidebar");
     root.setAttribute("aria-label", "ETF看板导航");
     root.innerHTML = `
@@ -81,27 +72,23 @@
       <div class="sidebar-divider"></div>
       <p class="sidebar-group-label">策略看板</p>
       ${activeSection === "rotation" ? `<button class="strategy-item sidebar-feature${activeStrategy === "dividend-growth" ? " active" : ""}" type="button" data-strategy="dividend-growth"${current(activeStrategy === "dividend-growth")}>300红利 / 300成长（累计收益率）</button>` : `<a class="strategy-item sidebar-feature" href="./index.html?strategy=dividend-growth">300红利 / 300成长（累计收益率）</a>`}
+      ${activeSection === "rotation" ? `<button class="strategy-item sidebar-feature${activeStrategy !== "dividend-growth" ? " active" : ""}" type="button" data-strategy="prism" data-broad-prism-entry${current(activeStrategy !== "dividend-growth")}>风格轮动三棱镜</button>` : `<a class="strategy-item sidebar-feature" href="./index.html?strategy=prism">风格轮动三棱镜</a>`}
       <section class="sidebar-section">
-        <button class="sidebar-section-toggle" type="button" data-sidebar-toggle="rotation-items" aria-expanded="${rotationOpen}">
-          <span class="sidebar-chevron" aria-hidden="true">${rotationOpen ? "⌄" : "›"}</span><span>三棱镜策略</span>
+        <button class="sidebar-section-toggle" type="button" data-sidebar-toggle="industry-items" aria-controls="industry-items" aria-expanded="${industryOpen}">
+          <span class="sidebar-chevron" aria-hidden="true">${industryOpen ? "⌄" : "›"}</span><span>行业轮动</span>
         </button>
-        <div id="rotation-items" class="sidebar-section-items"${rotationOpen ? "" : " hidden"}>${strategyMarkup(activeSection, activeStrategy)}<a class="strategy-item${activeSection === "industry-rotation" ? " active" : ""}" href="./industry-rotation.html"${current(activeSection === "industry-rotation")}>行业轮动</a></div>
+        <div id="industry-items" class="sidebar-section-items"${industryOpen ? "" : " hidden"}>
+          <a class="strategy-item${activeSection === "industry-rotation" ? " active" : ""}" href="./industry-rotation.html"${current(activeSection === "industry-rotation")}>行业三棱镜</a>
+          <a class="strategy-item${activeSection === "industry-strength" ? " active" : ""}" href="./industry-strength.html"${current(activeSection === "industry-strength")}>行业强弱 RS</a>
+        </div>
       </section>
+      <a class="sidebar-standalone${activeSection === "nasdaq-premium" ? " active" : ""}" href="./nasdaq-premium.html"${current(activeSection === "nasdaq-premium")}>纳指100 ETF 溢价率</a>
       <a class="sidebar-standalone${activeSection === "anchor" ? " active" : ""}" href="./anchor.html"${current(activeSection === "anchor")}>五年之锚</a>
       <a class="sidebar-standalone fund-flow-link${activeSection === "fund-flow" ? " active" : ""}" href="./fund-flow.html"${current(activeSection === "fund-flow")}>${flowIcon}<span>沪深300 ETF资金流向</span></a>
       <div class="sidebar-divider"></div>
-      <p class="sidebar-group-label">红利与研究</p>
-      <section class="sidebar-section">
-        <button class="sidebar-section-toggle" type="button" data-sidebar-toggle="dividend-items" aria-expanded="${dividendOpen}">
-          <span class="sidebar-chevron" aria-hidden="true">${dividendOpen ? "⌄" : "›"}</span><span>股息率监测</span>
-        </button>
-        <div id="dividend-items" class="sidebar-section-items"${dividendOpen ? "" : " hidden"}>
-          <a class="strategy-item dividend-entry${activeSection === "dividend" && activeDividend === "ETF" ? " active" : ""}" data-type="ETF" href="./dividend.html?type=ETF"${current(activeSection === "dividend" && activeDividend === "ETF")}>ETF股息率</a>
-          <a class="strategy-item dividend-entry${activeSection === "dividend" && activeDividend === "STOCK" ? " active" : ""}" data-type="STOCK" href="./dividend.html?type=STOCK"${current(activeSection === "dividend" && activeDividend === "STOCK")}>股票股息率</a>
-          <a class="strategy-item${activeSection === "research" ? " active" : ""}" href="./dividend-research.html"${current(activeSection === "research")}>红利研究</a>
-          <a class="strategy-item${activeSection === "bond-value" ? " active" : ""}" href="./bond-value.html"${current(activeSection === "bond-value")}>股债性价比</a>
-        </div>
-      </section>
+      <p class="sidebar-group-label">红利研究</p>
+      <a class="sidebar-standalone${activeSection === "research" ? " active" : ""}" href="./dividend-research.html"${current(activeSection === "research")}>中证红利与国债</a>
+      <a class="sidebar-standalone${activeSection === "bond-value" ? " active" : ""}" href="./bond-value.html"${current(activeSection === "bond-value")}>沪深300与国债</a>
       <div class="sidebar-divider"></div>
       <a class="sidebar-standalone${activeSection === "settings" ? " active" : ""}" href="./settings.html"${current(activeSection === "settings")}>设置</a>
       </nav>`;
@@ -116,14 +103,13 @@
   document.querySelectorAll("[data-dashboard-navigation]").forEach(renderNavigation);
   const topbar = document.createElement("header");
   topbar.className = "app-topbar";
-  topbar.innerHTML = `<a class="app-topbar-brand" href="./overview.html">A股 ETF 投资分析平台</a><span class="app-topbar-divider" aria-hidden="true"></span><span class="app-topbar-description">ETF · 轮动 · 红利 · 三棱镜 · 资金流向 · 股息率</span><a class="app-topbar-action" href="./data-center.html">数据中心</a>`;
   document.body.prepend(topbar);
   const section = document.querySelector("[data-dashboard-navigation]")?.dataset.activeSection;
   const dependencies = {
     rotation: ["etf_prices"],
-    overview: ["etf_prices", "index_prices"], dividend: ["dividends"],
+    overview: ["etf_prices", "index_prices"],
     "fund-flow": ["fund_flow"], anchor: ["index_prices"],
-    research: ["index_prices", "dividends"], "bond-value": ["index_prices", "bond_value"]
+    research: ["index_prices"], "bond-value": ["index_prices", "bond_value"]
   };
   // Pages with a live, source-specific status render it themselves; keep one status strip.
   if (mainContent && dependencies[section] && !mainContent.querySelector('#data-status, #status')) {
@@ -156,7 +142,8 @@
       toggle.setAttribute("aria-expanded", String(!expanded));
       toggle.querySelector(".sidebar-chevron").textContent = expanded ? "›" : "⌄";
       target.hidden = expanded;
-      saveState(toggle.dataset.sidebarToggle === "rotation-items" ? "rotationItems" : "dividendItems", !expanded);
+      const stateKey = {"rotation-items":"rotationItems", "industry-items":"industryItems"}[toggle.dataset.sidebarToggle];
+      if (stateKey) saveState(stateKey, !expanded);
     });
   });
   document.querySelectorAll(".mobile-nav-toggle").forEach(toggle => {
@@ -188,4 +175,136 @@
       root.classList.remove("mobile-nav-open");
     });
   });
+
+  // The sidebar owns product navigation; the fixed header owns this page's controls.
+  const sidebar = document.querySelector("[data-dashboard-navigation]");
+  if (!sidebar || !mainContent) return;
+  document.body.classList.add("dashboard-shell");
+  const narrow = window.matchMedia("(max-width: 700px)");
+  let desktopCollapsed = loadState().collapsed === true;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "shell-sidebar-toggle";
+  toggle.setAttribute("aria-controls", "dashboard-nav-content");
+  toggle.innerHTML = icon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>');
+  topbar.append(toggle);
+
+  const brand = sidebar.querySelector(".sidebar-brand");
+  brand.innerHTML = '<a class="shell-brand-mark" href="./overview.html" aria-label="投资分析看板首页">EQ</a><span><small class="sidebar-kicker">A股 ETF</small><strong>投资分析看板</strong></span>';
+  sidebar.prepend(brand);
+  const scrim = document.createElement("button");
+  scrim.type = "button";
+  scrim.className = "shell-sidebar-scrim";
+  scrim.setAttribute("aria-label", "收起菜单");
+  scrim.tabIndex = -1;
+  document.body.append(scrim);
+
+  function setCollapsed(collapsed, persist = false) {
+    document.body.classList.toggle("sidebar-collapsed", collapsed);
+    document.documentElement.dataset.uiSidebarCollapsed=String(collapsed);
+    document.body.classList.toggle("sidebar-overlay-open", narrow.matches && !collapsed);
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.setAttribute("aria-label", collapsed ? "展开侧边栏" : "收起侧边栏");
+    toggle.title = collapsed ? "展开侧边栏" : "收起侧边栏";
+    sidebar.querySelectorAll('[data-sidebar-toggle]').forEach(group => {
+      const target = document.getElementById(group.dataset.sidebarToggle);
+      const expanded = !collapsed && !target.hidden;
+      group.setAttribute('aria-controls', target.id);
+      group.setAttribute('aria-expanded', String(expanded));
+      group.querySelector('.sidebar-chevron').textContent = expanded ? '⌄' : '›';
+    });
+    if (persist && !narrow.matches) {
+      desktopCollapsed = collapsed;
+      saveState("collapsed", collapsed);
+    }
+  }
+  toggle.addEventListener("click", () => setCollapsed(!document.body.classList.contains("sidebar-collapsed"), true));
+  scrim.addEventListener("click", () => setCollapsed(true));
+  narrow.addEventListener("change", () => setCollapsed(narrow.matches || desktopCollapsed));
+  setCollapsed(narrow.matches || desktopCollapsed);
+
+  const paths = {
+    overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+    'data-center': 'M4 5h16v14H4z M4 10h16 M10 10v9',
+    'nasdaq-premium': 'M5 18L19 6 M7 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M17 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
+    anchor: 'M12 3v16 M8 6h8 M4 13v3c0 6 16 6 16 0v-3 M2 15l2-2 2 2 M18 15l2-2 2 2',
+    settings: 'M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6',
+    'rotation-items': 'M3 19L12 4l9 15H3z',
+    'industry-items': 'M4 20h16 M7 16v-5 M12 16V5 M17 16V8'
+  };
+  sidebar.querySelectorAll('.sidebar-standalone, .sidebar-feature, .sidebar-section-toggle').forEach(item => {
+    const label = item.textContent.replace(/[⌄›]/g, '').trim();
+    item.setAttribute('aria-label', label);
+    item.title = label;
+    const existingIcon = item.querySelector('svg');
+    const chevron = item.querySelector('.sidebar-chevron');
+    const text = document.createElement('span');
+    text.className = 'sidebar-label';
+    text.textContent = label;
+    const key = item.dataset.sidebarToggle || item.getAttribute('href')?.match(/([\w-]+)\.html/)?.[1];
+    item.replaceChildren();
+    if (existingIcon) item.append(existingIcon);
+    else item.insertAdjacentHTML('beforeend', icon(`<path d="${paths[key] || 'M4 7h16 M4 17h16 M8 4l-4 3 4 3 M16 14l4 3-4 3'}"/>`));
+    item.append(text);
+    if (chevron) item.append(chevron);
+    if (item.dataset.sidebarToggle) {
+      item.addEventListener('click', () => {
+        if (document.body.classList.contains('sidebar-collapsed')) {
+          setCollapsed(false, true);
+          // The normal group handler runs after this capture listener.
+          item.setAttribute('aria-expanded', 'false');
+        }
+      }, {capture: true});
+    }
+  });
+  sidebar.addEventListener('click', event => {
+    if (narrow.matches && event.target.closest('a, button[data-strategy]')) setCollapsed(true);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && document.body.classList.contains('sidebar-overlay-open')) {
+      setCollapsed(true);
+      toggle.focus();
+    }
+  });
+
+  if (section !== 'anchor') {
+    const header = mainContent.querySelector('.page-hero, .flow-heading');
+    if (header) {
+      // Keep the actual title and control nodes so page listeners and live titles work.
+      const context = document.createElement('div');
+      context.className = 'shell-page-context';
+      header.querySelectorAll('.page-heading > p:not(.eyebrow)').forEach(node => context.append(node));
+      if (context.childElementCount) header.before(context);
+      header.classList.add('shell-page-header');
+      topbar.append(header);
+      if (section === 'fund-flow') header.append(mainContent.querySelector('.flow-toolbar'));
+      if (section === 'dividend') header.append(mainContent.querySelector('.dividend-table .ui-panel-heading > div'));
+    } else {
+      const title = document.createElement('h1');
+      title.className = 'shell-page-title';
+      title.textContent = '信息总览';
+      topbar.append(title);
+      const overviewActions = mainContent.querySelector('.overview-update-actions');
+      if (overviewActions) topbar.append(overviewActions);
+    }
+  }
+
+  let lastHeaderHeight = 0;
+  const measureHeader = () => {
+    const height = Math.ceil(topbar.getBoundingClientRect().height);
+    if (height === lastHeaderHeight) return;
+    lastHeaderHeight = height;
+    document.documentElement.style.setProperty('--app-header-height', `${height}px`);
+  };
+  new ResizeObserver(measureHeader).observe(topbar);
+  measureHeader();
+  // Existing ECharts views listen for resize, including when the sidebar changes width.
+  let lastContentWidth = 0, contentResizeFrame = 0;
+  new ResizeObserver(entries => {
+    const width = Math.round(entries[0].contentRect.width);
+    if (width === lastContentWidth) return;
+    lastContentWidth = width;
+    cancelAnimationFrame(contentResizeFrame);
+    contentResizeFrame=requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));
+  }).observe(mainContent);
 })();

@@ -1,0 +1,27 @@
+const{chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
+(async()=>{fs.mkdirSync('artifacts/industry-research',{recursive:true});const b=await chromium.launch({channel:'chrome',headless:true});const p=await b.newPage({viewport:{width:1440,height:1100}});const errors=[];p.on('pageerror',e=>errors.push(e.message));
+await p.goto('http://127.0.0.1:8001/web/industry-rotation.html?code=H20596');await p.waitForFunction(()=>document.querySelector('#industry-snapshot h3'));
+const data=await(await p.request.get('http://127.0.0.1:8001/api/industry-rotation/prism?code=H20596')).json();
+assert(await p.locator('[data-industry-range=all]').evaluate(n=>n.classList.contains('active')));
+const base=await p.locator('#industry-snapshot h3').first().innerText();
+await p.locator('[data-industry-range="3y"]').click();
+const target=await p.evaluate(()=>{const chart=echarts.getInstanceByDom(document.querySelector('#industry-spread-chart')),o=chart.getOption(),n=o.xAxis[0].data.length,z=o.dataZoom[0],i=Math.round((z.start+z.end)/200*(n-1));return{i,day:o.xAxis[0].data[i],x:chart.convertToPixel({xAxisIndex:0},i)};});
+await p.locator('#industry-spread-chart').click({position:{x:target.x,y:110}});await p.mouse.move(1,1);await p.waitForTimeout(150);
+const iso=day=>`${day.slice(0,4)}-${day.slice(4,6)}-${day.slice(6)}`;
+assert.equal(await p.locator('#industry-research-date').inputValue(),iso(target.day));
+await p.locator('.industry-research-cumulative summary').click();await p.waitForTimeout(150);
+assert.equal(await p.locator('#industry-research-date').inputValue(),iso(target.day));
+const raw=data.rows[target.i];const readings=await p.locator('#industry-snapshot').innerText();
+for(const value of[raw.ratio.toFixed(3),raw.rsi14.toFixed(1),raw.rsiMa242.toFixed(1),(raw.return40Spread*100).toFixed(2)])assert(readings.includes(value));
+const cursors=await p.evaluate(()=>['main','ratio','spread','rsi'].map(key=>echarts.getInstanceByDom(document.querySelector(`#industry-${key}-chart`)).getOption().series[0].markLine.data[0].xAxis));assert(cursors.every(day=>day===target.day));
+const ratioMax=await p.evaluate(()=>echarts.getInstanceByDom(document.querySelector('#industry-ratio-chart')).getModel().getComponent('yAxis').axis.scale.getExtent()[1]);assert(ratioMax<10,'band must not distort ratio scale');
+await p.locator('[data-industry-range="6m"]').click();assert.equal(await p.locator('#industry-research-date').inputValue(),iso(data.rows.at(-1).tradeDate));assert.equal(await p.locator('#industry-snapshot h3').first().innerText(),base);
+await p.locator('#industry-research-date').fill('2026-11-15');await p.locator('#industry-research-date').blur();assert.equal(await p.locator('#industry-research-date').inputValue(),'2026-11-13');assert((await p.locator('.industry-research-date').innerText()).includes('最近有效'));
+await p.locator('[data-industry-range="1y"]').click();assert.equal(await p.locator('#industry-research-date').inputValue(),'2026-11-13');
+const slider= p.locator('#industry-research-slider');await slider.fill(String(Number(await slider.getAttribute('max'))-5));await slider.dispatchEvent('input');assert(!(await p.locator('.industry-research-date').innerText()).includes('最新交易日'));
+await p.locator('.industry-research-slider button').click();assert((await p.locator('.industry-research-date').innerText()).includes('最新交易日'));
+await p.locator('.industry-research-cumulative summary').click();await p.locator('[data-industry-range=all]').click();
+for(const width of[1440,390]){await p.setViewportSize({width,height:1100});await p.mouse.move(1,1);await p.evaluate(()=>{document.activeElement.blur();scrollTo(0,0)});await p.waitForTimeout(200);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await p.screenshot({path:`artifacts/industry-research/${width}.png`,fullPage:true});}
+await p.setViewportSize({width:1440,height:1100});await p.locator('.industry-tab[data-code=H00819]').click();await p.waitForFunction(()=>document.querySelector('.page-heading h1').textContent.includes('有色'));assert(!(await p.locator('#industry-snapshot').innerText()).includes('煤炭'));
+await p.locator('#industry-guide-button').click();assert(await p.locator('#industry-guide-modal').isVisible());await p.keyboard.press('Escape');assert.equal(await p.locator('#industry-guide-modal').isVisible(),false);
+assert.deepEqual(errors,[]);fs.writeFileSync('artifacts/industry-research/checks.json',JSON.stringify({target,raw,cursors,ratioMax,errors},null,2));console.log('PASS: raw metrics, 4 cursors, 3Y/6M retention/fallback, weekend, slider/latest, industry switching, guide, desktop/mobile, band scale.');await b.close();})().catch(e=>{console.error(e);process.exit(1)});

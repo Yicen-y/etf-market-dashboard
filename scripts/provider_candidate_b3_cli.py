@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
+from .evidence_paths import evidence_path, relative_evidence_path
 from .provider_candidate_b3 import CandidateAuditService
 from .provider_registry import ProviderCapability, ProviderRegistry, build_market_catalog
 from .provider_shadow_archive import ArchivedAkshareIndexAdapter
@@ -47,13 +48,13 @@ def run_offline_review(*, baseline_database: Path, archive_path: Path, archive_s
             WHERE index_code='H00922' AND coverage_end>=? AND coverage_start<=? AND status='FETCHED'""",
                           (start_date, end_date)).fetchall()
         for batch_id, original, expected_sha in refs:
-            raw = Path(original).read_bytes()
+            raw = evidence_path(baseline_database.parent, original).read_bytes()
             if hashlib.sha256(raw).hexdigest() != expected_sha:
                 raise ValueError("official reference hash mismatch")
             copy = evidence_root / "official_references" / f"{batch_id}-{expected_sha}.bin"
             copy.parent.mkdir(exist_ok=True)
             copy.write_bytes(raw)
-            db.execute("UPDATE index_reference_batches SET raw_path=? WHERE batch_id=?", (str(copy), batch_id))
+            db.execute("UPDATE index_reference_batches SET raw_path=? WHERE batch_id=?", (relative_evidence_path(evidence_root, copy), batch_id))
             copied_references.append({"batch_id": batch_id, "sha256": expected_sha})
         dates = {row[0] for row in db.execute("""SELECT DISTINCT o.trade_date
             FROM index_reference_observations o JOIN index_reference_batches b ON b.batch_id=o.batch_id

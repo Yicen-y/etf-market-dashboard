@@ -152,7 +152,7 @@ def dataset_health(database: Path, data_root: Path) -> dict:
             ORDER BY completed_at DESC,rowid DESC LIMIT 1""").fetchone()
             if "wind_index_update_attempts" in tables else None)
         wind_last_verified = (db.execute("""SELECT MAX(completed_at) FROM wind_index_update_attempts
-            WHERE wind_code='881001.WI' AND state IN ('SUCCESS','NO_NEW_DATA')""").fetchone()[0]
+            WHERE wind_code='881001.WI' AND state IN ('SUCCESS','PARTIAL_SUCCESS','NO_NEW_DATA')""").fetchone()[0]
             if "wind_index_update_attempts" in tables else None)
         wind_evidence = ("HASH_VERIFIED" if wind and wind[4] and wind[5]
                          and hashlib.sha256(wind[5]).hexdigest() == wind[4] else "INCOMPLETE")

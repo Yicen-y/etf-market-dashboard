@@ -27,7 +27,8 @@ def test_navigation_exposes_product_and_group_hierarchy():
     assert "sidebar-kicker" in script
     assert "sidebar-group-label" in script
     assert "投资分析看板" in script
-    assert "股息率监测" in script
+    assert "红利研究" in script
+    assert "中证红利与国债" in script
     assert "沪深300 ETF资金流向" in script
 
 

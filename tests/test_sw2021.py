@@ -34,8 +34,8 @@ class Provider:
 
 def wind_payload(values=(("2024-01-02", "100.00"), ("2024-01-03", "102.00"))):
     return json.dumps({"content": [{"text": json.dumps({"data": {
-        "columns": [{"name": "TIME"}, {"name": "MATCH"}],
-        "rows": [[day + "T00:00:00.000+08:00", value] for day, value in values]},
+        "columns": [{"name": name} for name in ("TIME", "OPEN", "MATCH", "HIGH", "LOW", "VOLUME", "TURNOVER")],
+        "rows": [[day + "T00:00:00.000+08:00", value, value, value, value, "10", "100"] for day, value in values]},
         "error": None})}]}).encode()
 
 
@@ -219,6 +219,34 @@ def test_wind_only_date_is_recorded_and_not_released(tmp_path):
     assert result["status_counts"] == {"VERIFIED": 2, "AK_MISSING": 1}
     with sqlite3.connect(db) as con:
         assert con.execute("SELECT COUNT(*) FROM sw2021_approved_daily").fetchone()[0] == 2
+        rows = con.execute("SELECT trade_date,source,release_status,open FROM sw2021_complete_daily ORDER BY trade_date").fetchall()
+        assert len(rows) == 3
+        assert rows[-1] == ("2024-01-04", "Wind MCP:get_index_kline", "WIND_ONLY", 103.0)
+
+
+def test_akshare_precedes_wind_even_when_values_conflict(tmp_path):
+    db = tmp_path / "market.db"
+    collect(db)
+    add_wind(db, tmp_path, (("2024-01-02", "101"), ("2024-01-03", "102")))
+    sw.verify_code("801050", db)
+    with sqlite3.connect(db) as con:
+        row = con.execute("SELECT close,source,release_status FROM sw2021_complete_daily WHERE index_code='801050' AND trade_date='2024-01-02'").fetchone()
+        assert row == (100.0, "AKShare:index_hist_sw:SWS", "UNVERIFIED")
+
+
+def test_later_akshare_record_replaces_wind_gap_only_after_reverification(tmp_path):
+    db = tmp_path / "market.db"
+    collect(db, Provider(frame().iloc[:1]))
+    add_wind(db, tmp_path)
+    sw.verify_code("801050", db)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT release_status FROM sw2021_complete_daily WHERE trade_date='2024-01-03'").fetchone()[0] == "WIND_ONLY"
+    collect(db)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT release_status FROM sw2021_complete_daily WHERE trade_date='2024-01-03'").fetchone()[0] == "UNVERIFIED"
+    sw.verify_code("801050", db)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT release_status FROM sw2021_complete_daily WHERE trade_date='2024-01-03'").fetchone()[0] == "VERIFIED"
 
 
 def test_new_industry_prelaunch_wind_history_is_marked_backfill(tmp_path):
@@ -228,6 +256,46 @@ def test_new_industry_prelaunch_wind_history_is_marked_backfill(tmp_path):
     sw.import_wind("801960", "801960.SI", file, db,
                    start=date(2020, 1, 2), end=date(2020, 1, 2))
     assert sw.verify_code("801960", db)["status_counts"] == {"HISTORICAL_BACKFILL_ONLY": 1}
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT classification_status FROM sw2021_complete_daily WHERE index_code='801960'").fetchone()[0] == "RETROSPECTIVE_ONLY"
+
+
+def test_wind_bad_ohlc_is_excluded_from_complete_view(tmp_path):
+    db = tmp_path / "market.db"
+    file = tmp_path / "wind.json"
+    data = json.loads(wind_payload((("2024-01-02", "100"),)))
+    payload = json.loads(data["content"][0]["text"])
+    payload["data"]["rows"][0][3] = "90"  # HIGH below close
+    data["content"][0]["text"] = json.dumps(payload)
+    file.write_text(json.dumps(data), encoding="utf-8")
+    result = sw.import_wind("801050", "801050.SI", file, db,
+                            start=date(2024, 1, 2), end=date(2024, 1, 2))
+    assert result["qc_passed"] == 0
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT COUNT(*) FROM sw2021_complete_daily").fetchone()[0] == 0
+
+
+def test_invalid_wind_close_blocks_verification_without_division_by_zero(tmp_path):
+    db = tmp_path / "market.db"
+    collect(db)
+    add_wind(db, tmp_path, (("2024-01-02", "0"), ("2024-01-03", "102")))
+    assert sw.verify_code("801050", db)["status_counts"] == {
+        "WIND_QC_BLOCKED": 1, "VERIFIED": 1}
+
+
+def test_split_wind_snapshot_checks_jump_from_previous_batch(tmp_path):
+    db = tmp_path / "market.db"
+    file = tmp_path / "wind.json"
+    file.write_bytes(wind_payload((("2024-01-02", "100"),)))
+    sw.import_wind("801050", "801050.SI", file, db,
+                   start=date(2024, 1, 2), end=date(2024, 1, 2))
+    file.write_bytes(wind_payload((("2024-01-03", "150"),)))
+    result = sw.import_wind("801050", "801050.SI", file, db,
+                            start=date(2024, 1, 3), end=date(2024, 1, 3))
+    assert result["qc_passed"] == 0
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT quality_status FROM sw2021_wind_daily WHERE trade_date='2024-01-03'").fetchone()[0] == "REVIEW"
+        assert con.execute("SELECT COUNT(*) FROM sw2021_complete_daily").fetchone()[0] == 1
 
 
 def test_wind_revision_preserves_prior_close_and_stales_result(tmp_path):
@@ -237,9 +305,29 @@ def test_wind_revision_preserves_prior_close_and_stales_result(tmp_path):
     sw.verify_code("801050", db)
     add_wind(db, tmp_path, (("2024-01-02", "100.2"), ("2024-01-03", "102")))
     with sqlite3.connect(db) as con:
-        revision = con.execute("SELECT old_close,new_close FROM sw2021_wind_revisions").fetchone()
-        assert revision == (100.0, 100.2)
+        revision = con.execute("SELECT old_close,new_close,old_json,new_json FROM sw2021_wind_revisions").fetchone()
+        assert revision[:2] == (100.0, 100.2)
+        assert json.loads(revision[2])["close"] == 100.0
+        assert json.loads(revision[3])["close"] == 100.2
         assert con.execute("SELECT status FROM sw2021_verification WHERE trade_date='2024-01-02'").fetchone()[0] == "STALE"
+
+
+def test_wind_ohlc_revision_with_same_close_is_traced(tmp_path):
+    db = tmp_path / "market.db"
+    collect(db)
+    add_wind(db, tmp_path)
+    file = tmp_path / "wind.json"
+    data = json.loads(wind_payload())
+    payload = json.loads(data["content"][0]["text"])
+    payload["data"]["rows"][0][3] = "101"  # HIGH changed; MATCH close unchanged
+    data["content"][0]["text"] = json.dumps(payload)
+    file.write_text(json.dumps(data), encoding="utf-8")
+    sw.import_wind("801050", "801050.SI", file, db,
+                   start=date(2024, 1, 2), end=date(2024, 1, 3))
+    with sqlite3.connect(db) as con:
+        old_json, new_json = con.execute("SELECT old_json,new_json FROM sw2021_wind_revisions").fetchone()
+        assert json.loads(old_json)["high"] == 100.0
+        assert json.loads(new_json)["high"] == 101.0
 
 
 def test_report_files_are_structured_and_human_readable(tmp_path):
@@ -255,3 +343,18 @@ def test_report_files_are_structured_and_human_readable(tmp_path):
     assert "申万2021版31行业数据验收" in md.read_text(encoding="utf-8")
     assert json.loads(data.read_text(encoding="utf-8"))["totals"]["wind_common_rows"] == 2
     assert exceptions.exists()
+
+
+def test_report_distinguishes_ak_gap_from_filled_coverage(tmp_path):
+    db = tmp_path / "market.db"
+    collect(db)
+    add_wind(db, tmp_path, (("2024-01-02", "100"), ("2024-01-03", "102"),
+                            ("2024-01-04", "103")), end=date(2024, 1, 4))
+    sw.verify_code("801050", db)
+    with sqlite3.connect(db) as con:
+        con.executemany("INSERT INTO sw2021_trade_calendar VALUES (?,'fixture')",
+                        [("2024-01-02",), ("2024-01-03",), ("2024-01-04",)])
+    report = sw.build_report(db, start=date(2024, 1, 2), end=date(2024, 1, 4))
+    item = next(x for x in report["industries"] if x["code"] == "801050")
+    assert (item["ak_missing_trading_days"], item["wind_filled_days"],
+            item["missing_trading_days"], item["complete_coverage"]) == (1, 1, 0, 1.0)

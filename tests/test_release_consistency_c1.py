@@ -503,3 +503,34 @@ def test_formal_recovery_rechecks_existing_index_reference_gate(tmp_path):
                    ("official", "20260105", 0, 200.0, None))
     assert recover_prepared_release(root, database)["state"] == "RECOVERED"
     assert read_manifest(root)["snapshot_id"] == "new"
+
+
+@pytest.mark.parametrize('route', ['/api/industry-rotation/catalog', '/api/industry-rotation/prism', '/api/anchor/metrics'])
+@pytest.mark.parametrize('timing', ['before', 'during'])
+def test_topic_reads_reject_prepared_publication(tmp_path, route, timing):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from scripts.release_read_guard import guard_market_read
+    root, database, _ = fixture(tmp_path)
+    app = FastAPI()
+    def commit():
+        new = publish_snapshot(root, 'new', payload('new', 2), index_payload('new', 200),
+                               activate=False, expected_previous_snapshot_id='old',
+                               quality_gate_report={'status': 'PASS'})
+        upsert_market_records_atomic(database, payload('new', 2)['flatRecords'],
+                                     index_payload('new', 200)['flatRecords'], 'new')
+        record_release_manifest(database, {**new, 'status': 'prepared'})
+    @app.middleware('http')
+    async def guard(request: Request, call_next):
+        return await guard_market_read(request, call_next, root, database)
+    @app.get(route)
+    def reader():
+        if timing == 'during':
+            commit()
+        return {'value': 200}
+    client = TestClient(app)
+    assert client.get(route + '?snapshot_id=obsolete').status_code == 409
+    if timing == 'before':
+        commit()
+    assert client.get(route).status_code == 503
+    assert read_manifest(root)['snapshot_id'] == 'old'

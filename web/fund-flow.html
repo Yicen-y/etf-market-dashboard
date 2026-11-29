@@ -1,38 +1,65 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>沪深300 ETF资金流向监测</title>
-  <link rel="stylesheet" href="theme.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="ui-components.css?v=20261115-hierarchy1">
-  <link rel="stylesheet" href="fund-flow.css?v=20261119-sticky1">
-  <script src="echarts.min.js"></script>
-  <script src="chart-theme.js?v=20261101"></script>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="ui-bootstrap.js?v=20261129-style-prism"></script><script src="reading-ui.js?v=20261126-reading2"></script>
+  <title>沪深300 ETF 申赎日报</title><link rel="icon" href="data:,">
+  <link rel="stylesheet" href="theme.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="ui-components.css?v=20261122-component-fixes1">
+  <link rel="stylesheet" href="workbench-ui.css?v=20261122-3">
+  <link rel="stylesheet" href="dashboard-shell.css?v=20261126-1">
+  <link rel="stylesheet" href="reference-pages.css?v=20261126-1">
+  <link rel="stylesheet" href="reference-flow.css?v=20261126-1">
+  <script src="echarts.min.js"></script><script src="chart-theme.js"></script>
+<link rel="stylesheet" href="ui-cohesion.css?v=20261126-reading2">
+<link rel="stylesheet" href="page-exports.css?v=20261128-export1"><script src="report-capture.js?v=20261128-export1" defer></script><script src="page-exports.js?v=20261128-export1" defer></script>
 </head>
-<body>
-  <main class="dashboard-layout fund-flow-layout">
-    <aside data-dashboard-navigation data-active-section="fund-flow"></aside>
-    <div class="dashboard-content fund-flow-shell">
-    <header class="page-hero fund-flow-hero">
-      <div class="page-heading"><p class="eyebrow">A股ETF看板</p><h1>沪深300 ETF资金流向监测</h1><p class="page-subline">以公开份额与独立单位净值估算净申赎，不以资产规模变化替代资金流。</p></div>
-      <div class="fund-flow-controls">
-        <label for="preset">ETF组合<select id="preset"><option value="core_four">核心四只</option><option value="original_shanghai_five">原上海五只</option><option value="all_six">全部六只</option></select></label>
-        <label for="start">开始日期<input id="start" type="date" value="2023-12-29"></label>
-        <button id="refresh" class="ui-button ui-button--primary" type="button">增量更新</button>
+<body class="flow-daily reference-page">
+<main class="dashboard-layout">
+  <aside data-dashboard-navigation data-active-section="fund-flow"></aside>
+  <div class="dashboard-content">
+    <section class="flow-controls reference-card" aria-label="资金流向筛选与更新">
+      <header class="flow-page-heading">
+        <div class="page-heading"><h1>沪深300 ETF 申赎日报</h1><span id="flow-coverage" class="flow-badge" role="status">正在读取…</span></div>
+        <div class="flow-actions"><button data-reading-secondary id="backfill" type="button">补齐历史数据</button><button id="refresh" type="button" class="flow-primary">增量更新</button></div>
+      </header>
+      <div class="flow-toolbar">
+        <label>ETF 组合 <select id="preset"><option value="core_four">核心四只（华泰柏瑞 / 易方达 / 华夏 / 嘉实）</option><option value="original_shanghai_five">原上海五只</option><option value="all_six">全部六只（含中金 / 工银瑞信）</option></select></label>
+        <label>观察日 <input type="date" id="observation"></label><button id="latest" type="button">回到最新</button><span id="date-note" class="flow-badge"></span>
       </div>
-      <div id="universe" class="universe"><span class="fund-flow-placeholder" aria-hidden="true">ETF 加载中</span><span class="fund-flow-placeholder" aria-hidden="true">ETF 加载中</span><span class="fund-flow-placeholder" aria-hidden="true">ETF 加载中</span><span class="fund-flow-placeholder" aria-hidden="true">ETF 加载中</span></div>
-    </header>
-    <section id="status" class="status" role="status" aria-live="polite" data-state="loading">正在读取资金流数据…</section>
-    <section class="summary" id="summary"><div class="summary-card fund-flow-placeholder" aria-hidden="true"><div class="label">最新交易日</div><div class="value">读取中</div></div><div class="summary-card fund-flow-placeholder" aria-hidden="true"><div class="label">当日估算净申赎</div><div class="value">读取中</div></div><div class="summary-card fund-flow-placeholder" aria-hidden="true"><div class="label">净申赎覆盖</div><div class="value">读取中</div></div><div class="summary-card fund-flow-placeholder" aria-hidden="true"><div class="label">覆盖ETF数</div><div class="value">读取中</div></div><div class="summary-card fund-flow-placeholder" aria-hidden="true"><div class="label">状态</div><div class="value">读取中</div></div></section>
-    <section class="panel fund-flow-focus"><div class="panel-heading"><div><h2>ETF 最新概览</h2><p>估算净申赎与份额变化按各标的最新有效交易日展示；点击卡片查看明细。</p></div></div><div id="etf-cards" class="etf-cards" aria-label="选择 ETF 查看明细"><div class="etf-card fund-flow-placeholder" aria-hidden="true"><strong>ETF 加载中</strong><span class="etf-card-flow">—</span><span class="etf-card-change">—</span><span class="etf-card-value">—</span><small>—</small></div><div class="etf-card fund-flow-placeholder" aria-hidden="true"><strong>ETF 加载中</strong><span class="etf-card-flow">—</span><span class="etf-card-change">—</span><span class="etf-card-value">—</span><small>—</small></div><div class="etf-card fund-flow-placeholder" aria-hidden="true"><strong>ETF 加载中</strong><span class="etf-card-flow">—</span><span class="etf-card-change">—</span><span class="etf-card-value">—</span><small>—</small></div><div class="etf-card fund-flow-placeholder" aria-hidden="true"><strong>ETF 加载中</strong><span class="etf-card-flow">—</span><span class="etf-card-change">—</span><span class="etf-card-value">—</span><small>—</small></div></div></section>
-    <section class="panel"><div class="panel-heading"><h2>累计估算净申赎趋势（亿元）</h2><span>F = ΔS × NAV ÷ 10000</span></div><div id="cumulative-flow-chart" class="chart" role="img" aria-label="累计估算净申赎趋势，详细数据可在下方交易日数据表查看"></div></section>
-    <section class="panel"><div class="panel-heading"><h2>调整后ETF份额存量（万份）</h2><span>来源：交易所公开份额口径</span></div><div id="shares-chart" class="chart" role="img" aria-label="调整后ETF份额趋势，详细数据可在下方交易日数据表查看"></div></section>
-    <div class="fund-flow-detail-grid"><section class="panel"><div class="panel-heading"><h2 id="selected-daily-title">每日份额变化</h2><span>单位：万份；缺失值不补零</span></div><div id="selected-daily-chart" class="chart" role="img" aria-label="选中ETF的每日调整后份额变化"></div></section><section class="panel"><div class="panel-heading"><h2 id="selected-recent-title">近3个月调整后份额</h2><span>单位：万份；截至最新数据日，显示近3个自然月内有记录的交易日</span></div><div id="selected-recent-chart" class="chart" role="img" aria-label="选中ETF近3个月的调整后份额"></div></section></div>
-    <section class="panel"><div class="panel-heading"><h2>交易日数据</h2><button id="fund-flow-table-toggle" class="ui-button" type="button" aria-expanded="false" aria-controls="fund-flow-table-region">展开交易日数据</button></div><div id="fund-flow-table-region" class="table-wrap" hidden><table id="fund-flow-table"><caption>沪深300 ETF份额与估算净申赎明细，缺失值显示为破折号</caption><thead><tr><th scope="col">交易日</th><th scope="col">ETF</th><th scope="col">调整后份额（万份）</th><th scope="col">调整后NAV</th><th scope="col">每日净申赎（亿元）</th><th scope="col">累计净申赎（亿元）</th><th scope="col">状态</th></tr></thead><tbody></tbody></table></div></section>
-    <section class="panel fund-flow-primary-chart"><div class="panel-heading"><h2>每日估算净申赎（亿元）</h2><span>图例颜色对应上方 ETF 卡片；红柱为净申购，绿柱为净赎回。缺少前一交易日或 NAV 时留空。</span></div><div id="daily-flow-chart" class="chart" role="img" aria-label="每日估算净申赎柱状图，图例颜色对应 ETF 卡片，红色正值为净申购，绿色负值为净赎回"></div></section>
-    </div>
-  </main>
-  <script src="navigation.js?v=20261118-industry1"></script>
-  <script src="fund-flow.js?v=20261119-sticky1"></script>
-</body>
+      <div id="status" role="status" aria-live="polite"></div>
+      <div id="flow-gap-note" class="flow-gap-note" role="status" aria-live="polite" hidden></div>
+    </section>
+    <section class="flow-report" aria-label="组合净申赎与成员贡献">
+      <div id="summary" class="reference-card" aria-live="polite"></div>
+      <div class="flow-contribution-card reference-card">
+        <div class="flow-card-heading"><div><h2>同日成员贡献</h2><p>净赎回 ← 0 → 净申购（亿元）</p></div><button id="detail-toggle" type="button" aria-expanded="false" aria-controls="member-detail">展开单只明细</button></div>
+        <div id="contributions"></div>
+      </div>
+    </section>
+    <section id="member-detail" class="reference-card" hidden>
+      <div class="flow-detail-heading"><div><h2 id="detail-title"></h2><span class="flow-badge flow-badge-brand">单 ETF 双图联动</span><span id="detail-date"></span></div><button id="detail-close" type="button">收起详情</button></div>
+      <div id="detail-readings" class="flow-detail-metrics"></div>
+      <p id="detail-availability" class="flow-data-note" hidden></p>
+      <div class="flow-detail-grid">
+        <div><h3>每日估算净申赎（亿元）</h3><div id="detail-flow" class="flow-detail-chart" role="img" aria-label="单只ETF每日估算净申赎"></div></div>
+        <div><h3>调整后基金总份额（亿份）</h3><div id="detail-shares" class="flow-detail-chart" role="img" aria-label="单只ETF调整后份额存量，亿份"></div></div>
+      </div>
+    </section>
+    <section class="flow-history reference-card" aria-label="净申赎历史">
+      <div class="flow-history-heading">
+        <div class="flow-menus" role="group" aria-label="历史图表"><button data-mode="daily">每日净申赎</button><button data-mode="cumulative">累计净申赎</button><button data-mode="members">分 ETF 累计</button><button data-mode="atlas">历史回溯</button></div>
+        <div class="flow-ranges" role="group" aria-label="时间范围"><button data-range="3m">3M</button><button data-range="6m">6M</button><button data-range="1y">1Y</button><button data-range="3y">3Y</button><button data-range="5y">5Y</button><button data-range="all">全部</button></div>
+      </div>
+      <div class="flow-scrubber"><label for="day-slider">回溯观察日</label><input id="day-slider" type="range" min="0" max="0" step="1"><output id="slider-date" for="day-slider"></output></div>
+      <p id="range-note"></p><div id="curve-legend" aria-label="ETF区间累计图例"></div>
+      <div id="history-chart" class="flow-chart" role="img" aria-label="净申赎历史，精确读数可查看交易日明细"></div><div id="atlas" class="flow-atlas"></div>
+      <section class="flow-records"><button id="fund-flow-table-toggle" type="button" aria-expanded="false" aria-controls="fund-flow-table-region">展开交易日数据</button><span>缺失交易日不补零，也不沿用前一日。</span>
+        <div id="fund-flow-table-region" class="table-wrap" hidden><table id="fund-flow-table" data-ui-table="资金流向明细"><caption>当前显示区间原始计算记录</caption><thead><tr><th>交易日</th><th>ETF</th><th>调整后份额（万份）</th><th>调整后NAV</th><th>份额变化（万份）</th><th>每日净申赎（亿元）</th><th>状态</th></tr></thead><tbody></tbody></table></div>
+      </section>
+    </section>
+    <p class="flow-footnote" data-reading-note="数据与计算说明">估算净申赎按调整后份额变化与独立单位净值计算。计算通过不代表来源已独立核验。缺失不补零，也不沿用前一日。</p>
+  </div>
+</main>
+<script src="navigation.js?v=20261129-research-nav"></script><script src="flow-model.js?v=20261127-availability1"></script><script src="fund-flow.js?v=20261127-availability1"></script><script src="workbench-ui.js?v=20261126-reading2" defer></script>
+<script src="ui-interactions.js?v=20261126-1" defer></script></body>
 </html>

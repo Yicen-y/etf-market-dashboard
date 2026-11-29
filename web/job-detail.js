@@ -2,6 +2,10 @@
   const $=id=>document.getElementById(id);
   const labels={PUBLISHED:"已发布",UPDATED:"已更新",NO_NEW_ROWS:"暂无新记录",FAILED:"失败",SKIPPED:"已跳过",UNKNOWN:"原因未记录",PARTIAL:"部分完成",SUCCEEDED:"成功",RUNNING:"进行中",QUEUED:"排队中",PUBLISHED_WITH_PARTIAL_FAILURE:"快照已发布，部分数据未更新",INDEX_PUBLISHED_ETF_PENDING:"指数已发布，ETF 待审核",INDEX_BEHIND_ETF:"指数日期落后于 ETF，请查看参考核验结果",INDEX_BEHIND_REFERENCE:"指数日期落后于官方参考日期",CNI_ROUTE_PENDING:"国证同日路线证据尚未齐备",FETCH_OK:"采集成功",VERIFIED:"已校验",VALIDATION_FAILED:"校验未通过",VERIFICATION_FAILED:"参考核验未完成",NOT_ATTEMPTED:"未执行",NO_WIND_CREDENTIAL:"未配置 Wind 凭证",UPSTREAM_HTTP_429:"上游返回 HTTP 429（额度或限流）",UPSTREAM_HTTP_403:"上游返回 HTTP 403（访问受限）",UPSTREAM_TIMEOUT:"上游请求超时",NIKKEI_SYNC_ERROR:"日经基准同步失败，具体原因见服务端诊断",NO_BASELINE:"尚无日经基准初始数据",LEGACY_DETAIL_NOT_RECORDED:"旧任务未保存具体失败原因",LEGACY_SUMMARY_ONLY:"旧任务只保存总体发布状态",ETF_REVIEW_REQUIRED:"ETF 候选行情待审核",ETF_SOURCE_QUARANTINED:"ETF 备用来源未通过校核",SOURCE_TRAILING_UNAVAILABLE:"来源尚未返回最新日期",FETCH_OR_VALIDATION_FAILED:"采集或校验失败"};
   Object.assign(labels,{SUCCESS:"采集成功",PASS:"核验通过",NOT_RUN:"未执行",UNCHANGED:"无新数据",WITHHELD:"未发布",SKIPPED_MISSING_CREDENTIAL:"缺少 Wind MCP 凭证",ORCHESTRATION_FAILED:"补充任务编排失败",SOURCE_UNAVAILABLE:"数据源不可用",VALIDATION_FAILED:"校验未通过"});
+  Object.assign(labels,{PENDING_VERIFICATION:"待核验",ALREADY_VERIFIED:"目标交易日已准入，跳过重复采集",
+    WIND_SINGLE_SOURCE_POLICY_ACCEPTED:"Wind 单源准入通过",WIND_SINGLE_SOURCE_HISTORY:"窗口含 Wind 单源数据",
+    WIND_NO_DATA:"Wind 返回空数据",CURRENT_SW_DATA_MISSING:"目标交易日尚未齐备 31 个已准入行业",
+    INCOMPLETE_SW_UNIVERSE:"31 行业输入未齐备，正式排名沿用上一有效日"});
   const display=value=>value==null||value===""?"—":labels[value]||String(value);
   function pair(root,label,value){const box=document.createElement("div"),name=document.createElement("dt"),content=document.createElement("dd");name.textContent=label;content.textContent=display(value);box.append(name,content);root.append(box)}
   function cell(row,value){const item=document.createElement("td");item.textContent=display(value);row.append(item)}

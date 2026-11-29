@@ -2,6 +2,24 @@
 
 from collections import deque
 from math import isfinite
+from math import fsum, sqrt
+
+
+def standard_deviation_channel(rows, window, upper=2.0, lower=2.0):
+    """Population deviation over the same uninterrupted calendar window as MA."""
+    prices = deque(maxlen=window)
+    result = []
+    for source in rows:
+        row = dict(source)
+        if row['close'] is None:
+            prices.clear()
+        else:
+            prices.append(row['close'])
+        sigma = sqrt(fsum((price-row['ma'])**2 for price in prices)/window) if len(prices)==window and row['ma'] is not None else None
+        row.update(std=sigma, upper=None if sigma is None else row['ma']+upper*sigma,
+                   lower=None if sigma is None else row['ma']-lower*sigma)
+        result.append(row)
+    return result
 
 
 def indicators(calendar, observations, window=1250, upper=0.15, lower=0.15, rsi_period=90):

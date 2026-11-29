@@ -1,5 +1,6 @@
 import importlib
 import sqlite3
+from datetime import date
 
 import pytest
 
@@ -58,6 +59,77 @@ def test_missing_wind_credential_is_explicit_and_industry_can_update(tmp_path):
     assert by_id['wind_all_a']['state'] == 'SKIPPED'
     assert by_id['wind_all_a']['reason_code'] == 'SKIPPED_MISSING_CREDENTIAL'
     assert by_id['wind_all_a']['publication_status'] == 'SKIPPED'
+
+
+def test_wind_trailing_lag_reports_partial_publication(tmp_path):
+    rows = _subject().run_supplemental(
+        tmp_path / 'market.db', '20261120',
+        industry_sync=lambda **_k: [], credential_check=lambda: 'test-credential',
+        wind_calendar=lambda: {'2026-11-18', '2026-11-19', '2026-11-20'},
+        wind_sync=lambda *_a, **_k: {'status': 'PARTIAL', 'inserted_rows': 2,
+                                      'latest_date': '2026-11-19',
+                                      'reason_code': 'UPSTREAM_TRAILING_UNAVAILABLE'},
+        wind_cli_dir=tmp_path)
+    wind = next(row for row in rows if row['dataset_id'] == 'wind_all_a')
+    assert wind['state'] == 'PARTIAL'
+    assert wind['records_added'] == 2
+    assert wind['latest_date'] == '2026-11-19'
+    assert wind['reason_code'] == 'UPSTREAM_TRAILING_UNAVAILABLE'
+    assert wind['verification_status'] == 'PASS'
+
+
+def test_wind_failure_reports_classified_audit_reason(tmp_path):
+    database = tmp_path / 'market.db'
+    with sqlite3.connect(database) as db:
+        db.execute('CREATE TABLE wind_index_update_attempts(attempt_id TEXT,reason_code TEXT)')
+        db.execute("INSERT INTO wind_index_update_attempts VALUES('attempt-1','TRADING_DATE_MISSING')")
+
+    def fail_wind(*_args, **_kwargs):
+        error = ValueError('Missing Wind trading dates')
+        error.audit_attempt_id = 'attempt-1'
+        raise error
+
+    rows = _subject().run_supplemental(
+        database, '20261120', industry_sync=lambda **_k: [],
+        credential_check=lambda: 'test-credential', wind_calendar=lambda: {'2026-11-20'},
+        wind_sync=fail_wind, wind_cli_dir=tmp_path)
+    wind = next(row for row in rows if row['dataset_id'] == 'wind_all_a')
+    assert wind['state'] == 'FAILED'
+    assert wind['reason_code'] == 'TRADING_DATE_MISSING'
+
+
+def test_nasdaq_premium_updates_with_other_datasets_without_cross_source_gate(tmp_path):
+    database = tmp_path / 'market.db'
+    with sqlite3.connect(database) as db:
+        db.execute('CREATE TABLE nasdaq_wind_premium_candidates(fund_code TEXT,trade_date TEXT)')
+        db.execute("INSERT INTO nasdaq_wind_premium_candidates VALUES('513100.SH','2026-11-17')")
+    seen = []
+    def premium(db, root, **kwargs):
+        seen.append((db, root, kwargs['start'], kwargs['end']))
+        return {'inserted': 12, 'failed': 0, 'stopped': None}
+    rows = _subject().run_supplemental(
+        database, '20261118',
+        industry_sync=lambda **_k: [{'added': 0, 'revised': 0, 'last': '20261117'}],
+        credential_check=lambda: 'test-credential', wind_calendar=lambda: set(),
+        wind_sync=lambda *_a, **_k: {'status': 'UNCHANGED', 'inserted_rows': 0},
+        premium_sync=premium, wind_cli_dir=tmp_path)
+    result = {row['dataset_id']: row for row in rows}['nasdaq_premium']
+    assert seen == [(database, tmp_path, date(2013, 5, 15), date(2026, 11, 18))]
+    assert result['state'] == 'PUBLISHED'
+    assert result['verification_status'] == result['source_quality'] == 'PASS'
+    assert result['basis_status'] == 'UNKNOWN'
+
+
+def test_nasdaq_premium_partial_fetch_is_not_reported_all_pass(tmp_path):
+    rows = _subject().run_supplemental(
+        tmp_path / 'market.db', '20261118',
+        industry_sync=lambda **_k: [], credential_check=lambda: 'test-credential',
+        wind_calendar=lambda: set(),
+        wind_sync=lambda *_a, **_k: {'status': 'UNCHANGED', 'inserted_rows': 0},
+        premium_sync=lambda *_a, **_k: {'inserted': 10, 'failed': 1})
+    result = {row['dataset_id']: row for row in rows}['nasdaq_premium']
+    assert result['state'] == 'PARTIAL'
+    assert result['verification_status'] == 'PARTIAL'
 
 
 def test_both_supplemental_datasets_publish_when_sources_pass(tmp_path):

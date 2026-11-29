@@ -5,7 +5,7 @@
   --surface-soft: #f7faff;
   --surface-raised: #ffffff;
   --text-primary: #10213f;
-  --text-secondary: #66758d;
+  --text-secondary: #5f6e84;
   --border: #dbe5f1;
   --primary: #2f6fed;
   --primary-strong: #1d56d9;
@@ -31,6 +31,21 @@
   --nav-text: #eef4ff;
   --nav-muted: #a8bad4;
   --nav-active: #356df1;
+
+  /* Component semantics; financial gain/loss tokens remain independent. */
+  --ui-focus: var(--primary-strong);
+  --ui-control-border: #c5d2e3;
+  --ui-hover: var(--surface-soft);
+  --ui-selected: var(--primary-bg);
+  --ui-radius: var(--radius-control);
+  --ui-warning-text: #805600;
+  --ui-warning-bg: #fff2d7;
+  --ui-success-text: #176b42;
+  --ui-success-bg: #e8f6ed;
+  --ui-error-bg: #fff0ef;
+  --ui-radius-sm: 6px;
+  --ui-font-caption: 12px;
+  --ui-font-control: 13px;
 
   /* Compatibility aliases retained while page-specific CSS is migrated. */
   --ink: var(--text-primary);

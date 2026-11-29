@@ -162,6 +162,41 @@ def test_wind_committed_attempt_recovers_failed_task_report(tmp_path):
     assert repair_task(root, database, job["job_id"])["task_result"] == "SUCCESS"
 
 
+def test_wind_partial_prefix_is_reconciled_without_claiming_latest_day(tmp_path):
+    from scripts.task_reconciliation import inspect_task, repair_task
+
+    root = tmp_path / "data"
+    root.mkdir()
+    database = root / "market.db"
+    with sqlite3.connect(database) as db:
+        db.executescript(WIND_SCHEMA)
+        db.execute("INSERT INTO wind_index_daily_prices VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   ("881001.WI", "2026-11-17", "100", "100", "101", "99", "1", "1", "2026-11-17", "old"))
+    job, _ = claim_job(root, "wind_all_a", "2026-11-19", "test", reuse_success=False)
+    fields = ["TIME", "OPEN", "MATCH", "HIGH", "LOW", "TURNOVER", "VOLUME"]
+    rows = [["2026-11-17", "100", "100", "101", "99", "1", "1"],
+            ["2026-11-18", "101", "101", "102", "100", "2", "2"]]
+    payload = {"data": {"columns": [{"name": name} for name in fields], "rows": rows}}
+    raw = json.dumps({"cli_meta": {"server_type": "index_data", "tool_name": "get_index_kline"},
+                      "content": [{"text": json.dumps(payload)}], "isError": False}).encode()
+    result = wind.incremental_update(database, {"2026-11-17", "2026-11-18", "2026-11-19"},
+                                     "2026-11-19", raw_response=raw, task_id=job["job_id"])
+    assert result["status"] == "PARTIAL"
+    record_dataset_result(root, job["job_id"], "wind_all_a", "万得全A", "PARTIAL",
+                          reason_code=result["reason_code"], records_added=1,
+                          latest_date="2026-11-18")
+    set_job(root, job["job_id"], state="PARTIAL", stage="PARTIAL")
+    report = inspect_task(root, database, job["job_id"])
+    assert report["task_result"] == "PARTIAL_SUCCESS"
+    assert report["datasets"][0]["reconciliation"] == "MATCH"
+    assert report["datasets"][0]["effective_latest_date"] == "2026-11-18"
+
+    set_job(root, job["job_id"], state="FAILED", stage="RESULT_WRITE")
+    recovered = repair_task(root, database, job["job_id"])
+    assert recovered["reported_job_state"] == "PARTIAL"
+    assert recovered["task_result"] == "PARTIAL_SUCCESS"
+
+
 def test_published_market_snapshot_recovers_failed_job_without_rollback(tmp_path, monkeypatch):
     from scripts.task_reconciliation import inspect_task, repair_task
 

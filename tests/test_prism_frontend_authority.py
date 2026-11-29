@@ -67,12 +67,17 @@ def test_missing_published_metrics_cannot_fall_back_to_frontend_calculation():
 
 
 def test_copied_published_snapshot_matches_all_eight_visible_history_rows(tmp_path):
-    source = ROOT / 'data/index_prices.json'
+    days, metrics = _fixture()
+    source = tmp_path / 'published-index-prices.json'
+    source.write_text(json.dumps({
+        'strategies': STRATEGIES, 'strategyMetrics': metrics,
+        'records': [], 'latestTradeDate': days[-1],
+    }), encoding='utf-8')
     snapshot = tmp_path / 'index_prices.json'
     shutil.copyfile(source, snapshot)
     result = subprocess.run(['node', str(ROOT / 'tests/prism_snapshot_audit.cjs'),
                              str(ROOT / 'web/app.js'), str(snapshot)],
                             text=True, encoding='utf-8', capture_output=True, check=True)
     summary = json.loads(result.stdout)
-    assert len(summary) == 8
+    assert {item['id'] for item in summary} == {item['id'] for item in STRATEGIES}
     assert all(item['checked'] == item['rows'] * len(FIELDS) for item in summary)
